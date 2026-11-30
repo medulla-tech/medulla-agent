@@ -31,11 +31,6 @@ except ImportError:
 from sqlalchemy.exc import OperationalError
 from lib.configuration import confParameter
 
-from lib.plugins.glpi.Glpi84 import Glpi84
-from lib.plugins.glpi.Glpi92 import Glpi92
-from lib.plugins.glpi.Glpi93 import Glpi93
-from lib.plugins.glpi.Glpi94 import Glpi94
-from lib.plugins.glpi.Glpi95 import Glpi95
 from lib.plugins.glpi.Glpi100 import Glpi100
 from lib.plugins.glpi.Glpi110 import Glpi110
 from lib.plugins.glpi.Itsmng21 import Itsmng21
@@ -115,11 +110,6 @@ class Glpi:
             # Instanciation de la bonne version de GLPI
             versions_map = {
                 "2.1": Itsmng21,
-                "0.84": Glpi84,
-                "9.2": Glpi92,
-                "9.3": Glpi93,
-                "9.4": Glpi94,
-                "9.5": Glpi95,
                 "10.0": Glpi100,
                 "11.0": Glpi110,
             }
