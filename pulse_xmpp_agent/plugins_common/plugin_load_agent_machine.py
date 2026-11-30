@@ -48,7 +48,7 @@ if sys.platform == "win32":
 # without this iqsendpulse can't work.
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.2", "NAME": "load_agent_machine", "VERSIONAGENT": "2.0.0", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.3", "NAME": "load_agent_machine", "VERSIONAGENT": "2.0.0", "TYPE": "all"}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -309,7 +309,7 @@ def handle_client_connection(self, msg):
                 datasend["data"]["ous"] = {}
                 for user in datasend["data"]["userlist"]:
                     datasend["data"]["ous"][user] = {
-                        "ou_user": organizationbyuser(datasend["data"]["userlist"]),
+                        "ou_user": organizationbyuser(user),
                         "ou_machine": organizationbymachine(),
                         "ou_groups": adusergroups(user),
                     }
