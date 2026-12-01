@@ -421,9 +421,6 @@ cp scripts_installer/win/netcheck-service.py %buildroot%_var/lib/pulse2/clients/
 cp scripts_installer/win/networkevents.py %buildroot%_var/lib/pulse2/clients/win/
 cp scripts_installer/win/powershell-policy-remotesigned.pol %buildroot%_var/lib/pulse2/clients/win/
 cp scripts_installer/win/uninstall-medulla-agent-windows.ps1 %buildroot%_var/lib/pulse2/clients/win/
-cp pulse_xmpp_agent/bin/pulse2_update_notification.py %buildroot%_var/lib/pulse2/clients/win/
-cp pulse_xmpp_agent/bin/pulse2_update_notification.py %buildroot%_var/lib/pulse2/clients/lin/
-cp pulse_xmpp_agent/bin/pulse2_update_notification.py %buildroot%_var/lib/pulse2/clients/mac/
 cp contrib/images/* %buildroot%_var/lib/pulse2/clients/win/
 
 sed -i 's,PATH,%python3_sitelib,g' -i %buildroot%_prefix/lib/systemd/system/pulse-xmpp-agent-relay.service
@@ -442,6 +439,3 @@ sed -i 's,PATH,%python3_sitelib,g' -i %buildroot%_prefix/lib/systemd/system/puls
 
 mkdir -p %buildroot%_var/lib/pulse2/xml_fix
 cp -frv contrib/inventory/xml-fix/* %buildroot%_var/lib/pulse2/xml_fix
-
-# Not needed in the server
-rm -fv %buildroot%{python3_sitelib}/pulse_xmpp_agent/bin/pulse2_update_notification.py
