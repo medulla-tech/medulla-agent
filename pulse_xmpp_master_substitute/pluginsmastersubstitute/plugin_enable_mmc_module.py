@@ -47,10 +47,9 @@ def action(xmppobject, action, sessionid, data, message, ret, dataobj):
             "dyngroup",
             "msc",
             "pkgs",
-            "services",
             "guacamole",
             "imaging",
-            "pulse2",
+            "medulla_server",
         ]
 
     datasend = {
