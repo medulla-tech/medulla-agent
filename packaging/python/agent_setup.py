@@ -28,7 +28,6 @@ setup(
         "pulse_xmpp_agent.pluginsmachine",
         "pulse_xmpp_agent.script",
         "pulse_xmpp_agent.descriptor_scheduler_machine",
-        "pulse_xmpp_agent.lib.ressources.filebrowser.js",
     ],
     classifiers=[
         "Programming Language :: Python :: 2.7",
@@ -41,7 +40,6 @@ setup(
         "lxml >= 4.9.1",
         "croniter >= 1.3.5",
         "psutil >= 5.9.1",
-        "cherrypy >= 18.8.0",
         "requests >= 2.28.1",
         "lmdb",
         "PyYAML",

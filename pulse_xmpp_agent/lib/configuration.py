@@ -668,36 +668,6 @@ class confParameter:
                 )
             else:
                 self.parametersscriptconnection["port"] = 5000
-        #######configuration browserfile#######
-        if sys.platform.startswith("win"):
-            self.defaultdir = os.path.join(os.environ["TEMP"])
-            self.rootfilesystem = os.path.join(os.environ["TEMP"])
-        elif sys.platform.startswith("darwin"):
-            self.defaultdir = os.path.join("/opt", "medulla", "tmp")
-            self.rootfilesystem = os.path.join("/opt", "medulla", "tmp")
-        else:
-            self.defaultdir = os.path.join("/", "tmp")
-            self.rootfilesystem = os.path.join("/", "tmp")
-
-        if Config.has_option("browserfile", "defaultdir"):
-            self.defaultdir = Config.get("browserfile", "defaultdir")
-        if Config.has_option("browserfile", "rootfilesystem"):
-            self.rootfilesystem = Config.get("browserfile", "rootfilesystem")
-        if self.rootfilesystem[-1] == "\\":
-            self.rootfilesystem = self.rootfilesystem[:-1]
-        if self.rootfilesystem[-1] == "/" and len(self.rootfilesystem) > 1:
-            self.rootfilesystem = self.rootfilesystem[:-1]
-        if self.defaultdir[-1] == "\\" or self.defaultdir[-1] == "/":
-            self.defaultdir = self.defaultdir[:-1]
-        self.listexclude = ""
-        if Config.has_option("browserfile", "listexclude"):
-            # listexclude=/usr,/etc,/var,/lib,/boot,/run,/proc,/lib64,
-            # /bin,/sbin,/dev,/lost+found,/media,/mnt,/opt,/root,/srv,/sys,/vagrant
-            self.listexclude = Config.get("browserfile", "listexclude")
-        self.excludelist = [
-            x.strip() for x in self.listexclude.split(",") if x.strip() != ""
-        ]
-        #######end configuration browserfile#######
         if self.agenttype == "relayserver":
             packageserver = infos_network_packageserver()
             if packageserver["public_ip"] == "":
@@ -1116,82 +1086,6 @@ class confParameter:
         self.information["processor"] = self.ProcessorIdentifier
         self.Architecture = platform.architecture()
         self.information["archi"] = self.Architecture
-        # Http fileviewer server parameters
-        self.paths = []
-        self.names = []
-        self.extensions = []
-        self.date_format = "%Y-%m-%d %H:%M:%S"
-
-        if Config.has_option("fileviewer", "sources"):
-            self.paths = Config.get("fileviewer", "sources").split(";")
-
-        # The size_paths drive the final size of paths, names and extensions
-        # parameters
-        size_paths = len(self.paths)
-
-        if Config.has_option("fileviewer", "names"):
-            # Get names from ini file
-            self.names = Config.get("fileviewer", "names").split(";")
-
-        # If some names are missing, complete display names associated to each
-        # paths
-        count = 0
-        while count < size_paths:
-            try:
-                self.names[count]
-            except IndexError:
-                # The displayed names are in lowercase
-                self.names.append(os.path.basename(self.paths[count]).lower())
-            finally:
-                count += 1
-
-        # Get available extensions
-        if Config.has_option("fileviewer", "extensions"):
-            self.extensions = Config.get("fileviewer", "extensions").split(";")
-
-        # If some extensions group are missing, complete the list for each
-        # paths
-        count = 0
-        while count < size_paths:
-            try:
-                self.extensions[count]
-            except IndexError:
-                self.extensions.append([])
-            finally:
-                count += 1
-
-        count = 0
-        while count < size_paths:
-            if isinstance(self.extensions[count], list):
-                self.extensions[count] = self.extensions[count]
-            else:
-                self.extensions[count] = self.extensions[count].split(",")
-            count += 1
-
-        if Config.has_option("fileviewer", "date_format"):
-            self.date_format = Config.get("fileviewer", "date_format")
-
-        self.fv_host = "127.0.0.1"
-        if Config.has_option("fileviewer", "host"):
-            self.fv_host = Config.get("fileviewer", "host")
-
-        self.fv_port = 52044
-        if Config.has_option("fileviewer", "port"):
-            self.fv_port = Config.getint("fileviewer", "port")
-
-        if Config.has_option("fileviewer", "maxwidth"):
-            self.fv_maxwidth = Config.getint("fileviewer", "maxwidth")
-        else:
-            self.fv_maxwidth = 800
-
-        if Config.has_option("fileviewer", "minwidth"):
-            self.fv_minwidth = Config.getint("fileviewer", "minwidth")
-        else:
-            self.fv_minwidth = 600
-
-        if self.fv_minwidth > self.fv_maxwidth:
-            self.fv_minwidth, self.fv_maxwidth = self.fv_maxwidth, self.fv_minwidth
-
     def loadparametersplugins(self, namefile):
         Config = configparser.ConfigParser()
         Config.read(namefile)

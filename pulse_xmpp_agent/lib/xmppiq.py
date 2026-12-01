@@ -75,9 +75,7 @@ def dispach_iq_command(xmppobject, jsonin):
 
     # functions synch list
     listactioncommand = [
-        "xmppbrowsing",
         "test",
-        "remotefile",
         "remotecommandshell",
         "listremotefileedit",
         "remotefileeditaction",
@@ -122,11 +120,6 @@ class functionsynchroxmpp:
     """
     this function must return json string
     """
-
-    @staticmethod
-    def xmppbrowsing(xmppobject, data):
-        logger.debug("iq xmppbrowsing")
-        return json.dumps(data)
 
     @staticmethod
     def test(xmppobject, data):
@@ -222,43 +215,6 @@ class functionsynchroxmpp:
         else:
             logger.warning(f"os not supported in plugin{sys.platform}")
         return json.dumps(data)
-
-    @staticmethod
-    def remotefilesimple(xmppobject, data):
-        logger.debug("iq remotefilesimple")
-        datapath = data["data"]
-        if isinstance(datapath, str):
-            datapath = str(data["data"])
-            filesystem = xmppobject.xmppbrowsingpath.listfileindir(datapath)
-            data["data"] = filesystem
-        return json.dumps(data)
-
-    @staticmethod
-    def remotefile(xmppobject, data):
-        logger.debug("iq remotefile")
-        datapath = data["data"]
-        if not isinstance(datapath, str):
-            return ""
-        datapath = str(data["data"])
-        filesystem = xmppobject.xmppbrowsingpath.listfileindir(datapath)
-        data["data"] = filesystem
-        try:
-            datastr = json.dumps(data)
-        except Exception as e:
-            try:
-                datastr = json.dumps(data, encoding="latin1")
-            except Exception as e:
-                logging.getLogger().error(
-                    f"synchro xmpp function remotefile : {str(e)}"
-                )
-                return ""
-        try:
-            result = base64.b64encode(zlib.compress(datastr, 9))
-        except Exception as e:
-            logging.getLogger().error(
-                f"synchro xmpp function remotefile encoding: {str(e)}"
-            )
-        return result
 
     @staticmethod
     def remotecommandshell(xmppobject, data):

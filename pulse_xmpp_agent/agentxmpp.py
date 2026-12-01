@@ -31,7 +31,6 @@ from multiprocessing.managers import SyncManager
 from optparse import OptionParser
 from zipfile import *
 
-import cherrypy
 import psutil
 from lib.agentconffile import (
     conffilename,
@@ -46,7 +45,6 @@ from lib.configuration import (
     nextalternativeclusterconnectioninformation,
 )
 from lib.grafcetdeploy import grafcet
-from lib.httpserver import Controller
 from lib.iq_custom import Myiq
 from lib.logcolor import (
     XmppLogHandler,
@@ -56,7 +54,6 @@ from lib.logcolor import (
 from lib.manage_event import manage_event
 from lib.manage_process import mannageprocess, process_on_end_send_message_xmpp
 from lib.manage_scheduler import manage_scheduler
-from lib.manage_xmppbrowsing import xmppbrowsing
 from lib.managedbkiosk import manageskioskdb
 from lib.managedeployscheduler import ManageDbScheduler
 from lib.managefifo import fifodeploy
@@ -695,11 +692,6 @@ class MUCBot(ClientXMPP):
         self.reversesshmanage = {}
         self.signalinfo = {}
         self.queue_read_event_from_command = Queue()
-        self.xmppbrowsingpath = xmppbrowsing(
-            defaultdir=self.config.defaultdir,
-            rootfilesystem=self.config.rootfilesystem,
-            objectxmpp=self,
-        )
         self.ban_deploy_sessionid_list = set()  # List id sessions that are banned
         self.lapstimebansessionid = 900  # ban session id 900 secondes
         self.banterminate = {}  # used for clear id session banned
@@ -2846,38 +2838,11 @@ class MUCBot(ClientXMPP):
             fromuser=self.boundjid.bare,
             touser="",
         )
-        # notify master conf error in AM
-        dataerrornotify = {
-            "to": self.boundjid.bare,
-            "action": "notify",
-            "sessionid": getRandomName(6, "notify"),
-            "data": {"msg": "", "type": "error"},
-            "ret": 0,
-            "base64": False,
-        }
         try:
             self.send_ping_to_kiosk()
         except Exception:
             pass
 
-        if not os.path.isdir(self.config.defaultdir):
-            dataerrornotify["data"]["msg"] = (
-                "An error occured while configuring the browserfile. The default dir %s does not exist on %s."
-                % (self.boundjid.bare, self.config.defaultdir)
-            )
-            self.send_message(
-                mto=self.agentmaster, mbody=json.dumps(dataerrornotify), mtype="chat"
-            )
-
-        if not os.path.isdir(self.config.rootfilesystem):
-            dataerrornotify["data"]["msg"] = (
-                "An error occured while configuring the browserfile. The rootfilesystem dir %s does not exist on %s."
-                % (self.boundjid.bare, self.config.rootfilesystem)
-            )
-        if dataerrornotify["data"]["msg"] != "":
-            self.send_message(
-                mto=self.agentmaster, mbody=json.dumps(dataerrornotify), mtype="chat"
-            )
         startparameter = {
             "action": "start",
             "sessionid": getRandomName(6, "start"),
@@ -4358,104 +4323,6 @@ def tgconf(optstypemachine):
     return tg
 
 
-# ==========================
-# = cherrypy server config =
-# ==========================
-
-
-def servercherrypy(
-    optstypemachine,
-    optsconsoledebug,
-    optsdeamon,
-    tgnamefileconfig,
-    tglevellog,
-    tglogfile,
-    shared_dict,
-    terminate_lock,
-):
-    config = confParameter(optstypemachine)
-    if config.agenttype in ["machine"]:
-        port = 52044
-        root_path = os.path.dirname(os.path.realpath(__file__))
-        server_path = os.path.join(root_path, "lib")
-        server_ressources_path = os.path.join(root_path, "lib", "ressources")
-
-        Controller.config = config
-        # Generate cherrypy server conf
-        server_conf = {
-            # Root access
-            "global": {
-                "server.socket_host": config.fv_host,
-                "server.socket_port": config.fv_port,
-            },
-            "/": {
-                # 'tools.staticdir.on': True,
-                "tools.staticdir.dir": server_path
-            },
-            # Sharing css ...
-            "/css": {
-                "tools.staticdir.on": True,
-                "tools.staticdir.dir": os.path.join(
-                    server_ressources_path, "fileviewer", "css"
-                ),
-            },
-            # Sharing js ...
-            "/js": {
-                "tools.staticdir.on": True,
-                "tools.staticdir.dir": os.path.join(
-                    server_ressources_path, "fileviewer", "js"
-                ),
-            },
-            # Sharing images ...
-            "/images": {
-                "tools.staticdir.on": True,
-                "tools.staticdir.dir": os.path.join(
-                    server_ressources_path, "fileviewer", "images"
-                ),
-            },
-            # Alias to images for datatables js lib
-            "/DataTables-1.10.21/images": {
-                "tools.staticdir.on": True,
-                "tools.staticdir.dir": os.path.join(
-                    server_ressources_path, "fileviewer", "images"
-                ),
-            },
-            # Sharing fonts
-            "/fonts": {
-                "tools.staticdir.on": True,
-                "tools.staticdir.dir": os.path.join(
-                    server_ressources_path, "fileviewer", "fonts"
-                ),
-            },
-        }
-        count = 0
-        for path in config.paths:
-            name = config.names[count]
-            # Here we know the name and the path, we can add the access for
-            # each folders
-            server_conf["/%s" % str(name)] = {
-                "tools.staticdir.on": True,
-                "tools.staticdir.dir": str(path),
-            }
-            count += 1
-        cherrypy.tree.mount(Controller(), "/", server_conf)
-        # We will create our own server so we don't need the
-        # default one
-
-        cherrypy.server.unsubscribe()
-        server1 = cherrypy._cpserver.Server()
-        server1.socket_port = config.fv_port
-        server1._socket_host = config.fv_host
-
-        # ===
-        # Do not remove the following lines
-        # They can be usefull to configure the server
-        # ===
-
-        server1.subscribe()
-        cherrypy.engine.start()
-
-
 def shuffle_listars(config):
     """
     Réorganise la liste 'listars' dans le dictionnaire de configuration.
@@ -4683,27 +4550,6 @@ def doTask(
         sys.path.append(
             os.path.join(os.path.dirname(os.path.realpath(__file__)), "pluginsrelay")
         )
-    # ==========================
-    # = cherrypy server config =
-    # ==========================
-    # pcherry = Process(
-    # target=servercherrypy,
-    # name="cherrypy",
-    # args=(
-    # optstypemachine,
-    # optsconsoledebug,
-    # optsdeamon,
-    # tgnamefileconfig,
-    # tglevellog,
-    # tglogfile,
-    # shared_dict,
-    # terminate_lock,
-    # ),
-    # )
-    # processes.append(pcherry)
-    # listpid.append(pcherry.pid)
-    # pcherry.start()
-
     pid_file_path_xmppagent_win = os.path.join(
         os.path.dirname(os.path.realpath(__file__)), "INFOSTMP", "pidagentwintreename"
     )
