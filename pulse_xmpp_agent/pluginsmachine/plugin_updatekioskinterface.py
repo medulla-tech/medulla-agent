@@ -5,7 +5,7 @@ import sys
 import os
 import glob
 import importlib.util
-from distutils.version import StrictVersion
+from packaging.version import Version
 import logging
 import psutil
 from lib import utils
@@ -36,7 +36,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
     try:
         # Update if version is lower
         installed_version = kioskinterfaceversion()
-        if StrictVersion(installed_version) < StrictVersion(KIOSKINTERFACEVERSION):
+        if Version(installed_version) < Version(KIOSKINTERFACEVERSION):
             updatekioskinterface(xmppobject, installed_version)
         elif sys.platform.startswith(("linux", "darwin")):
             restart_outdated_kiosk(xmppobject)
