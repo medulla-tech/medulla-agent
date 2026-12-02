@@ -49,8 +49,7 @@ PYTHON64_FILENAME="python-3.11.9-amd64.exe"
 PYTHON_VERSION="3.11.9"
 LIBCURL_DL_FILENAME="libcurl4-8.0.1-1.tar.xz"
 LIBCURL_FILENAME="cygcurl-4.dll"
-PY_MODULES_64_FILENAMES="CherryPy-18.8.0-py2.py3-none-any.whl \
-cheroot-9.0.0-py2.py3-none-any.whl \
+PY_MODULES_64_FILENAMES="cheroot-9.0.0-py2.py3-none-any.whl \
 python_dateutil-2.8.2-py2.py3-none-any.whl \
 PyNaCl-1.5.0-cp36-abi3-win_amd64.whl \
 comtypes-1.1.14-py2.py3-none-any.whl \
@@ -144,8 +143,6 @@ PULSE_AGENT_TASK_XML_FILENAME="pulse-agent-task.xml"
 DISABLE_VNC=0
 DISABLE_RDP=0
 DISABLE_INVENTORY=0
-CHERRYPY_NAME="Medulla CherryPy"
-CHERRYPY_VERSION="18.8.0"
 NETWORK_NAME="Medulla network notify"
 RDP_NAME="Medulla RDP"
 SYNCTHING_NAME="Medulla Syncthing"
@@ -436,8 +433,6 @@ update_nsi_script() {
         -e "s/@@CREATE_PROFILE_FILENAME@@/${CREATE_PROFILE_FILENAME}/" \
         -e "s/@@REMOVE_PROFILE_FILENAME@@/${REMOVE_PROFILE_FILENAME}/" \
         -e "s/@@PULSE_SERVICE_FILENAME@@/${PULSE_SERVICE_FILENAME}/" \
-        -e "s/@@CHERRYPY_NAME@@/${CHERRYPY_NAME}/" \
-        -e "s/@@CHERRYPY_VERSION@@/${CHERRYPY_VERSION}/" \
         -e "s/@@CACERT_NAME@@/${CACERT_NAME}/" \
         -e "s/@@CACERT_VERSION@@/${CACERT_VERSION}/" \
         -e "s/@@NETWORK_NAME@@/${NETWORK_NAME}/" \

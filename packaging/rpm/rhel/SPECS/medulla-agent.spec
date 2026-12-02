@@ -56,7 +56,6 @@ Requires:       python3.11-dateutil
 Requires:       python3.11-psutil
 Requires:       python3.11-wakeonlan
 Requires:       python3.11-cryptodome
-Requires:       python3.11-cherrypy
 Requires:       python3.11-pycurl
 Requires:       net-tools
 Requires:       jq
@@ -124,8 +123,6 @@ fi
 %dir %_sysconfdir/pulse-xmpp-agent/
 %_sysconfdir/logrotate.d/pulse-xmpp-agent-relay
 %config(noreplace) %_sysconfdir/pulse-xmpp-agent/guacamoleconf.ini
-%config(noreplace) %_sysconfdir/pulse-xmpp-agent/downloadfile.ini
-%config(noreplace) %_sysconfdir/pulse-xmpp-agent/downloadfileexpert.ini
 %config(noreplace) %_sysconfdir/pulse-xmpp-agent/applicationdeploymentjson.ini
 %config(noreplace) %_sysconfdir/pulse-xmpp-agent/guacamole.ini
 %config(noreplace) %_sysconfdir/pulse-xmpp-agent/reverse_ssh_on.ini
@@ -199,7 +196,6 @@ Requires:   crudini
 #Requires:   nsis-plugins-AccessControl
 #Requires:   nsis-plugins-Inetc
 #Requires:   nsis-plugins-TextReplace
-Requires(pre): pulse-filetree-generator
 
 %description -n pulse-agent-installers
 Files to create pulse windows installer
@@ -306,8 +302,6 @@ cp -fv  pulse_xmpp_agent/descriptor_scheduler_machine/scheduling_* %buildroot%_v
 cp -fv  pulse_xmpp_agent/descriptor_scheduler_relay/scheduling_* %buildroot%_var/lib/pulse2/xmpp_basepluginscheduler
 mkdir -p %buildroot%_sysconfdir/pulse-xmpp-agent
 cp pulse_xmpp_agent/config/guacamoleconf.ini %buildroot%_sysconfdir/pulse-xmpp-agent
-cp pulse_xmpp_agent/config/downloadfile.ini %buildroot%_sysconfdir/pulse-xmpp-agent
-cp pulse_xmpp_agent/config/downloadfileexpert.ini %buildroot%_sysconfdir/pulse-xmpp-agent
 cp pulse_xmpp_agent/config/applicationdeploymentjson.ini %buildroot%_sysconfdir/pulse-xmpp-agent
 cp pulse_xmpp_agent/config/guacamole.ini %buildroot%_sysconfdir/pulse-xmpp-agent
 cp pulse_xmpp_agent/config/reverse_ssh_on.ini %buildroot%_sysconfdir/pulse-xmpp-agent

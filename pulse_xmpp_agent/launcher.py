@@ -346,7 +346,7 @@ class base_folder:
             if not os.path.isdir(os.path.join(self.path_rescue, folder)):
                 os.makedirs(os.path.join(self.path_rescue, folder))
 
-        rescue_structure = ["script", "etc", "fileviewer", "keys", "JIDSUFFIXE"]
+        rescue_structure = ["script", "etc", "keys", "JIDSUFFIXE"]
         for folder in rescue_structure:
             if not os.path.isdir(os.path.join(self.path_rescue, folder)):
                 os.makedirs(os.path.join(self.path_rescue, folder))
@@ -486,19 +486,6 @@ class create_rescue_agent:
             except:
                 if not install:
                     logger.error(f"Error saving {src} to {dest}")
-        logger.debug("We are copying the fileviewer resources")
-        src = os.path.join(self.info.path_agent, "lib", "ressources", "fileviewer")
-        dest = os.path.join(self.info.path_rescue, "fileviewer")
-        logger.debug(f"Copying {src} into {dest}")
-        try:
-            self.info.copytree(src, dest)
-        except FileNotFoundError:
-            logger.warning(
-                f"Could not find {src}. Either fileviewer is not yet installed or there is a problem on the folder"
-            )
-            pass
-
-
 class install_rescue_image:
     def __init__(self):
         self.info = info_rescue_reinstall()
@@ -552,14 +539,6 @@ class install_rescue_image:
                 self.info.remove_and_copy(src, dest)
             except:
                 pass
-        logger.debug("We are reinstalling the fileviewer resources")
-        dest = os.path.join(self.info.path_agent, "lib", "ressources", "fileviewer")
-        src = os.path.join(self.info.path_rescue, "fileviewer")
-        logger.debug(f"reinstall {src} {dest}")
-        shutil.rmtree(dest)
-        self.info.copytree1(src, dest)
-
-
 class Update_Remote_Agent:
     """
     this class make fingerprint of agent.
