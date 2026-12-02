@@ -217,9 +217,6 @@ class InstantDeployBuilder:
         # extinction requise en fin de déploiement (0/1)
         self.shutdownrequired = 0
 
-        # transfert via syncthing (0/1)
-        self.syncthing = 0
-
         # --- paramètres avancés XMPP (params_json de has_login_command) ---
         # clé reconnue par le relay : "spooling" → "high" | "ordinary"
         self.advanced_params = {}
@@ -496,23 +493,6 @@ class InstantDeployBuilder:
         self.shutdownrequired = 1 if required else 0
         return self
 
-    def set_syncthing(self, enabled=True):
-        """
-        Active ou désactive le transfert via syncthing.
-
-        Parameters
-        ----------
-        enabled : bool
-            ``True`` pour activer syncthing.  Défaut : ``True``.
-
-        Returns
-        -------
-        InstantDeployBuilder
-            ``self`` pour le chaînage.
-        """
-        self.syncthing = 1 if enabled else 0
-        return self
-
     # -----------------------------------------------------------------------
     # Méthodes internes
     # -----------------------------------------------------------------------
@@ -779,7 +759,6 @@ class InstantDeployBuilder:
                 self.rebootrequired,
                 self.shutdownrequired,
                 self.bandwidth,
-                self.syncthing,
                 self.advanced_params,     # dict JSON → params_json (spooling…)
             )
 

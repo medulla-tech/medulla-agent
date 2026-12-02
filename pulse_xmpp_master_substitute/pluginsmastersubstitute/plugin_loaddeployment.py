@@ -48,7 +48,7 @@ def action(objectxmpp, action, sessionid, data, msg, ret):
             read_conf_loaddeployment(objectxmpp)
             objectxmpp.process_load_deployment_on = True
         # must list plugin substitute for deploy
-        # wakeonlan, wakeonlangroup, deploysyncthing, resultenddeploy,
+        # wakeonlan, wakeonlangroup, resultenddeploy,
         # ___________________ code  _____________________
 
         # _______________________________________________
@@ -57,19 +57,6 @@ def action(objectxmpp, action, sessionid, data, msg, ret):
 
 
 def scheduledeploy(self):
-    """
-    # Set to pause the folders already shared into the ars.
-    # Clean the syncthing deployments.
-    # Search all the syncthing deployment done
-    # and clean into the network and the machines
-    """
-    # Firstly we replace the current rule by a new one.
-    # 2 transfers done limit the ARS bandwidth.
-    # Be aware of the new's deploy creation, its remove the limite rate.
-    # TODO
-    # If 1 package is in pending state, then the limit rate is removed.
-    ###########################################################################
-
     nb_machine_select_for_deploy_cycle = 0
     datetimenow = datetime.datetime.now()
     startfunc = time.time()
@@ -97,52 +84,6 @@ def scheduledeploy(self):
                 % traceback.format_exc()
             )
         msg = []
-        try:
-            self.mycompteurcallplugin += 1
-            if not self.mycompteurcallplugin % 6:
-                list_ars_syncthing_pause = (
-                    XmppMasterDatabase().get_ars_for_pausing_syncthing()
-                )
-                for arssyncthing in list_ars_syncthing_pause:
-                    datasend = {
-                        "action": "deploysyncthing",
-                        "sessionid": name_random(5, "pausesyncthing"),
-                        "data": {"subaction": "pausefolder", "folder": arssyncthing[2]},
-                    }
-                    listars = arssyncthing[1].split(",")
-                    for arssyncthing in listars:
-                        self.send_message(
-                            mto=arssyncthing, mbody=json.dumps(datasend), mtype="chat"
-                        )
-                deploys_to_clean = XmppMasterDatabase().get_syncthing_deploy_to_clean()
-                if isinstance(deploys_to_clean, list):
-                    for deploydata in deploys_to_clean:
-                        ars = XmppMasterDatabase().get_list_ars_from_cluster(
-                            deploydata["numcluster"]
-                        )
-                        datasend = {
-                            "action": "deploysyncthing",
-                            "sessionid": name_random(5, "cleansyncthing"),
-                            "data": {
-                                "subaction": "cleandeploy",
-                                "iddeploy": deploydata["directory_tmp"],
-                                "jidmachines": deploydata["jidmachines"],
-                                "jidrelays": deploydata["jidrelays"],
-                            },
-                        }
-                        for relay in ars:
-                            self.send_message(
-                                mto=relay["jid"],
-                                mbody=json.dumps(datasend),
-                                mtype="chat",
-                            )
-                        XmppMasterDatabase().refresh_syncthing_deploy_clean(
-                            deploydata["id"]
-                        )
-        except AttributeError:
-            self.mycompteurcallplugin = 0
-        except Exception:
-            logger.error("We hit the backtrace: \n %s" % (traceback.format_exc()))
         listobjsupp = []
         try:
             # Searching for deployements to start
@@ -274,7 +215,6 @@ def scheduledeploy(self):
                     endcmd=deployobject["end_date"],
                     macadress=deployobject["mac"],
                     result="",
-                    syncthing=0,
                 )
 
                 for logmsg in msg:
@@ -349,7 +289,6 @@ def scheduledeploy(self):
                 del self.machineDeploy[objsupp]
             except Exception:
                 pass
-        self.syncthingdeploy()
     except Exception:
         logger.error("%s" % (traceback.format_exc()))
     finally:
@@ -484,24 +423,82 @@ def scheduledeployrecoveryjob(self):
                         int(machine["id"]), "DEPLOYMENT START"
                     )
                     # We restart to deploy on online machines
-                    # We need to check if there is a syncthing group. Then we
-                    # can decide to add it.
-                    if (
-                        "grp" in data["advanced"]
-                        and data["advanced"]["grp"] is not None
-                        and "syncthing" in data["advanced"]
-                        and data["advanced"]["syncthing"] == 1
-                        and XmppMasterDatabase().nbsyncthingdeploy(
-                            machine["group_uuid"], machine["command"]
-                        )
-                        > 2
-                    ):
-                        msg = (
-                            "Starting peer deployment on machine %s"
-                            % machine["jidmachine"]
-                        )
+                    datasession = self.sessiondeploysubstitute.sessiongetdata(
+                        machine["sessionid"]
+                    )
+                    msglog.append(
+                        "Starting deployment on machine %s from ARS %s"
+                        % (machine["jidmachine"], machine["jid_relay"])
+                    )
+                    # lance deployment to ars
+                    try:
+                        if "jidmachine" in data and data["jidmachine"] != "":
+                            checkChangedJID = (
+                                XmppMasterDatabase().update_jid_if_changed(
+                                    data["jidmachine"]
+                                )
+                            )
+                            if checkChangedJID:
+                                if checkChangedJID[0]["jid"] != data["jidmachine"]:
+                                    logging.warning(
+                                        "Machine JID changed since creation of deployment"
+                                    )
+                                    logging.warning(
+                                        "Machine JID %s -> %s"
+                                        % (
+                                            data["jidmachine"],
+                                            checkChangedJID[0]["jid"],
+                                        )
+                                    )
+                                    logging.warning(
+                                        "Relay server JID %s -> %s"
+                                        % (
+                                            data["jidrelay"],
+                                            checkChangedJID[0]["groupdeploy"],
+                                        )
+                                    )
+                                    msglog.append(
+                                        "jid machine changed : replace jid mach from %s to %s"
+                                        % (
+                                            data["jidmachine"],
+                                            checkChangedJID[0]["jid"],
+                                        )
+                                    )
+                                    msglog.append(
+                                        "replace jid ars from %s to %s"
+                                        % (
+                                            data["jidrelay"],
+                                            checkChangedJID[0]["groupdeploy"],
+                                        )
+                                    )
+                                    data["jidmachine"] = checkChangedJID[0]["jid"]
+                                    data["jidrelay"] = checkChangedJID[0][
+                                        "groupdeploy"
+                                    ]
+                                    XmppMasterDatabase().replace_jid_mach_ars_in_deploy(
+                                        data["jidmachine"],
+                                        data["jidrelay"],
+                                        data["title"],
+                                    )
+
+                    except Exception as e:
+                        logger.error("%s" % (traceback.format_exc()))
+                        logging.error("Error checking for JID changes")
+
+                    command = {
+                        "action": "applicationdeploymentjson",
+                        "base64": False,
+                        "sessionid": machine["sessionid"],
+                        "data": data,
+                    }
+                    self.send_message(
+                        mto=machine["jid_relay"],
+                        mbody=json.dumps(command),
+                        mtype="chat",
+                    )
+                    for logmsg in msglog:
                         self.xmpplog(
-                            msg,
+                            logmsg,
                             type="deploy",
                             sessionname=machine["sessionid"],
                             priority=-1,
@@ -509,117 +506,9 @@ def scheduledeployrecoveryjob(self):
                             why=self.boundjid.bare,
                             module="Deployment | Start | Creation",
                             date=None,
-                            fromuser=data["login"],
+                            fromuser=machine["login"],
                         )
-                        XmppMasterDatabase().updatedeploytosyncthing(
-                            machine["sessionid"]
-                        )
-                        self.callpluginsubstitute(
-                            "deploysyncthing", data, sessionid=machine["sessionid"]
-                        )
-                    else:
-                        datasession = self.sessiondeploysubstitute.sessiongetdata(
-                            machine["sessionid"]
-                        )
-                        msglog.append(
-                            "Starting deployment on machine %s from ARS %s"
-                            % (machine["jidmachine"], machine["jid_relay"])
-                        )
-                        # lance deployment to ars
-                        try:
-                            if "jidmachine" in data and data["jidmachine"] != "":
-                                checkChangedJID = (
-                                    XmppMasterDatabase().update_jid_if_changed(
-                                        data["jidmachine"]
-                                    )
-                                )
-                                if checkChangedJID:
-                                    if checkChangedJID[0]["jid"] != data["jidmachine"]:
-                                        logging.warning(
-                                            "Machine JID changed since creation of deployment"
-                                        )
-                                        logging.warning(
-                                            "Machine JID %s -> %s"
-                                            % (
-                                                data["jidmachine"],
-                                                checkChangedJID[0]["jid"],
-                                            )
-                                        )
-                                        logging.warning(
-                                            "Relay server JID %s -> %s"
-                                            % (
-                                                data["jidrelay"],
-                                                checkChangedJID[0]["groupdeploy"],
-                                            )
-                                        )
-                                        msglog.append(
-                                            "jid machine changed : replace jid mach from %s to %s"
-                                            % (
-                                                data["jidmachine"],
-                                                checkChangedJID[0]["jid"],
-                                            )
-                                        )
-                                        msglog.append(
-                                            "replace jid ars from %s to %s"
-                                            % (
-                                                data["jidrelay"],
-                                                checkChangedJID[0]["groupdeploy"],
-                                            )
-                                        )
-                                        data["jidmachine"] = checkChangedJID[0]["jid"]
-                                        data["jidrelay"] = checkChangedJID[0][
-                                            "groupdeploy"
-                                        ]
-                                        XmppMasterDatabase().replace_jid_mach_ars_in_deploy(
-                                            data["jidmachine"],
-                                            data["jidrelay"],
-                                            data["title"],
-                                        )
-
-                        except Exception as e:
-                            logger.error("%s" % (traceback.format_exc()))
-                            logging.error("Error checking for JID changes")
-
-                        command = {
-                            "action": "applicationdeploymentjson",
-                            "base64": False,
-                            "sessionid": machine["sessionid"],
-                            "data": data,
-                        }
-                        self.send_message(
-                            mto=machine["jid_relay"],
-                            mbody=json.dumps(command),
-                            mtype="chat",
-                        )
-                        for logmsg in msglog:
-                            self.xmpplog(
-                                logmsg,
-                                type="deploy",
-                                sessionname=machine["sessionid"],
-                                priority=-1,
-                                action="xmpplog",
-                                why=self.boundjid.bare,
-                                module="Deployment | Start | Creation",
-                                date=None,
-                                fromuser=machine["login"],
-                            )
-                        msglog = []
-                        if (
-                            "syncthing" in data["advanced"]
-                            and data["advanced"]["syncthing"] == 1
-                        ):
-                            self.xmpplog(
-                                "<span class='log_warn'>There are not enough "
-                                "machines to deploy in peer mode</span>",
-                                type="deploy",
-                                sessionname=machine["sessionid"],
-                                priority=-1,
-                                action="xmpplog",
-                                why=self.boundjid.bare,
-                                module="Deployment | Start | Creation",
-                                date=None,
-                                fromuser=data["login"],
-                            )
+                    msglog = []
             except:
                 if "sessionid" in machine:
                     XmppMasterDatabase().replaydeploysessionid(
@@ -773,7 +662,6 @@ def applicationdeployjsonUuidMachineAndUuidPackage(
             endcmd=end_date,
             macadress=macadress,
             result="",
-            syncthing=0,
         )
         msg.append(
             "<span class='log_err'>Package identifier misssing for %s</span>"
@@ -843,24 +731,19 @@ def applicationdeployjsonuuid(
             )
             grparray = []
             jidarray = []
-            keysyncthingarray = []
 
             for machine in dupplicate_machines:
                 grparray.append(machine["groupdeploy"])
                 jidarray.append(machine["jid"])
-                keysyncthingarray.append(machine["keysyncthing"])
 
             grparray = list(set(grparray))
             jidarray = list(set(jidarray))
-            keysyncthingarray = list(set(keysyncthingarray))
             jidrelay = ",".join(grparray)
             jidmachine = ",".join(jidarray)
-            keysyncthing = ",".join(keysyncthingarray)
             raise Exception("MultipleResultsFound")
 
         jidrelay = objmachine["groupdeploy"]
         jidmachine = objmachine["jid"]
-        keysyncthing = objmachine["keysyncthing"]
         if (
             jidmachine is not None
             and jidmachine != ""
@@ -912,7 +795,6 @@ def applicationdeployjsonuuid(
                                 endcmd=end_date,
                                 macadress=macadress,
                                 result="",
-                                syncthing=0,
                             )
                             for logmsg in msg:
                                 self.xmpplog(
@@ -967,7 +849,6 @@ def applicationdeployjsonuuid(
                         endcmd=end_date,
                         macadress=macadress,
                         result="",
-                        syncthing=0,
                     )
                     msg.append("<span class='log_err'>Alternative ARS Down</span>")
                     msg.append("Action : check ARS cluster.")
@@ -1001,7 +882,6 @@ def applicationdeployjsonuuid(
                 title=title,
                 macadress=macadress,
                 GUID=GUID,
-                keysyncthing=keysyncthing,
                 nbdeploy=nbdeploy,
                 wol=wol,
                 msg=msg,
@@ -1025,7 +905,6 @@ def applicationdeployjsonuuid(
                 endcmd=end_date,
                 macadress=macadress,
                 result="",
-                syncthing=0,
             )
             msg.append(
                 "<span class='log_err'>ARS for deployment is missing for machine %s </span>"
@@ -1072,7 +951,6 @@ def applicationdeployjsonuuid(
             endcmd=end_date,
             macadress=macadress,
             result="",
-            syncthing=0,
         )
         msg.append(
             "<span class='log_err'>Error creating deployment on machine[ %s ] "
@@ -1178,7 +1056,6 @@ def applicationdeploymentjson(
     title=None,
     macadress=None,
     GUID=None,
-    keysyncthing="",
     nbdeploy=-1,
     wol=0,
     msg=[],
@@ -1201,7 +1078,6 @@ def applicationdeploymentjson(
     logger.debug("PARAMETER title (%s)" % (title))
     logger.debug("PARAMETER macadress (%s)" % (macadress))
     logger.debug("PARAMETER GUID (%s)" % (GUID))
-    logger.debug("PARAMETER keysyncthing (%s)" % (keysyncthing))
     logger.debug("PARAMETER nbdeploy (%s)" % (nbdeploy))
     logger.debug("PARAMETER wol (%s)" % (wol))
     logger.debug("PARAMETER msg (%s)" % (msg))
@@ -1240,7 +1116,6 @@ def applicationdeploymentjson(
             endcmd=end_date,
             macadress=macadress,
             result="",
-            syncthing=0,
         )
         for logmsg in msg:
             self.xmpplog(
@@ -1278,7 +1153,6 @@ def applicationdeploymentjson(
             endcmd=end_date,
             macadress=macadress,
             result="",
-            syncthing=0,
         )
         for logmsg in msg:
             self.xmpplog(
@@ -1313,7 +1187,6 @@ def applicationdeploymentjson(
             endcmd=end_date,
             macadress=macadress,
             result="",
-            syncthing=0,
         )
         msg.append(
             "<span class='log_err'>Descriptor xmppdeploy.json "
@@ -1357,7 +1230,6 @@ def applicationdeploymentjson(
                 rebootrequired=0,
                 shutdownrequired=0,
                 bandwidth=0,
-                syncthing=0,
                 params={}
             )
 
@@ -1405,7 +1277,6 @@ def applicationdeploymentjson(
                 endcmd=end_date,
                 macadress=macadress,
                 result="",
-                syncthing=0,
             )
             msg.append(
                 "<span class='log_err'>Command data missing for command ID %s</span>"
@@ -1471,24 +1342,6 @@ def applicationdeploymentjson(
         "transfert": True,
         "nbdeploy": nbdeploy,
     }
-    # TODO on verify dans la table syncthing machine
-    # si il n'y a pas un partage syncthing en cour pour cette machine
-    # si c'est la cas on ignore cette machine car deja en deploy.
-    # res = XmppMasterDatabase().deploy_machine_partage_exist( jidmachine,
-    # descript['info']['packageUuid'])
-    # if len(res) > 0:
-    # print "il existe 1 deployement de ce package [%s]"\
-    # sur la machine [%s]"%(descript['info']['packageUuid'],
-    # jidmachine)
-    # logger.debug("il existe 1 deployement de ce package [%s]"\
-    # sur la machine [%s]"%(descript['info']['packageUuid'],
-    # jidmachine))
-    # return
-
-    # TODO: rattacher 1 deployement d'un package d'une machine si partage syncthing sur cluster existe deja pour d'autre machines.
-    # res = XmppMasterDatabase().getnumcluster_for_ars(jidrelay)
-
-    # ici on peut savoir si c'est 1 groupe et si syncthing est demande
     if wol == 3:
         state = "GROUP DEPLOY MISSING"
         data["wol"] = 2
@@ -1523,186 +1376,152 @@ def applicationdeploymentjson(
     else:
         state = "DEPLOYMENT START"
         data["wol"] = 0
-        if (
-            data["advanced"]
-            and data["advanced"]["grp"] is not None
-            and "syncthing" in data["advanced"]
-            and data["advanced"]["syncthing"] == 1
-            and nbdeploy > 2
-        ):
-            # deploiement avec syncthing
-            # call plugin preparesyncthing on master or assesseur master
-            # addition session
-            # send deploy descriptor to machine
+        msg.append(
+            "Starting deployment on machine %s from ARS %s" % (jidmachine, jidrelay)
+        )
+        result = None
+
+        if self.send_hash is True:
+            try:
+                self.mutexdeploy.acquire()
+                if data["name"] in self.hastable:
+                    if (self.hastable[data["name"]] + 10) > time:
+                        del self.hastable[data["name"]]
+                if not data["name"] in self.hastable:
+                    if (
+                        "localisation_server" in data["descriptor"]["info"]
+                        and data["descriptor"]["info"]["localisation_server"] != ""
+                    ):
+                        localisation_server = data["descriptor"]["info"][
+                            "localisation_server"
+                        ]
+                    elif (
+                        "previous_localisation_server" in data["descriptor"]["info"]
+                        and data["descriptor"]["info"][
+                            "previous_localisation_server"
+                        ]
+                        != ""
+                    ):
+                        localisation_server = data["descriptor"]["info"][
+                            "previous_localisation_server"
+                        ]
+                    else:
+                        localisation_server = "global"
+
+                    dest_not_hash = (
+                        "/var/lib/pulse2/packages/sharing/"
+                        + localisation_server
+                        + "/"
+                        + data["name"]
+                    )
+                    dest = (
+                        "/var/lib/pulse2/packages/hash/"
+                        + localisation_server
+                        + "/"
+                        + data["name"]
+                    )
+
+                    if not os.path.exists(dest_not_hash):
+                        XmppMasterDatabase().adddeploy(
+                            idcommand,
+                            jidmachine,
+                            jidrelay,
+                            name,
+                            uuidmachine,
+                            title,
+                            "ABORT DESCRIPTOR INFO MISSING",
+                            sessiondeployementless,
+                            user=login,
+                            login=login,
+                            title=title,
+                            group_uuid=GUID,
+                            startcmd=start_date,
+                            endcmd=end_date,
+                            macadress=macadress,
+                            result="",
+                        )
+                        msg.append(
+                            "<span class='log_err'>Destination package not find, localisation server must be missing in descriptor for %s [%s]</span>"
+                            % (name, uuidmachine)
+                        )
+                        logger.error(
+                            "Deployment %s on %s error : destination package not find, localisation server must be missing in descriptor "
+                            % (name, uuidmachine)
+                        )
+                        return False
+
+                    need_hash = False
+                    counter_no_hash = 0
+                    counter_hash = 0
+
+                    for file_not_hashed in os.listdir(dest_not_hash):
+                        counter_no_hash += 1
+
+                    if not os.path.exists(dest):
+                        need_hash = True
+                    else:
+                        if len(os.listdir(dest)) == 0:
+                            need_hash = True
+                        else:
+                            filelist = os.listdir(dest)
+                            for file_package in filelist:
+                                file_package_no_hash = file_package.replace(
+                                    ".hash", ""
+                                )
+                                counter_hash += 1
+                                if counter_hash == counter_no_hash:
+                                    if os.path.getmtime(
+                                        dest + "/" + file_package
+                                    ) < os.path.getmtime(
+                                        dest_not_hash + "/" + file_package_no_hash
+                                    ):
+                                        need_hash = True
+                        if counter_hash != counter_no_hash:
+                            need_hash = True
+
+                    if need_hash == True:
+                        generate_hash(
+                            localisation_server,
+                            data["name"],
+                            self.hashing_algo,
+                            data["packagefile"],
+                            self.keyAES32,
+                        )
+                    self.hastable[data["name"]] = time
+            except Exception:
+                logger.error("%s" % (traceback.format_exc()))
+            finally:
+                self.mutexdeploy.release()
+            content = b""
+            try:
+                with open(dest + ".hash", "rb") as infile:
+                    content += infile.read()
+                    data["hash"] = {}
+                    data["hash"]["global"] = content.decode('utf-8')
+                    data["hash"]["type"] = self.hashing_algo
+
+            except Exception as e:
+                logger.error(
+                    "Pulse is configured to check integrity of packages but the hashes have not been generated"
+                )
+                logger.error(str(e))
+                msg.append(
+                    "<span class='log_err'>Pulse is configured to check integrity of packages but the hashes have not been generated</span>"
+                )
+                sessiondeployementless = name_random(5, "hashmissing")
+                sessionid = sessiondeployementless
+                state = "ERROR HASH MISSING"
+
+        if state != "ERROR HASH MISSING":
             sessionid = self.send_session_command(
-                jidmachine,
-                "deploysyncthing",
+                jidrelay,
+                "applicationdeploymentjson",
                 data,
                 datasession=None,
                 encodebase64=False,
                 prefix=prefixcommanddeploy,
             )
-            result = json.dumps(data, indent=4)
-            msg.append("Starting peer deployment on machine %s" % jidmachine)
-        else:
-            msg.append(
-                "Starting deployment on machine %s from ARS %s" % (jidmachine, jidrelay)
-            )
-            if data["advanced"] and data["advanced"]["syncthing"] == 1:
-                msg.append(
-                    "<span class='log_warn'>There are not enough machines "
-                    "to deploy in peer mode</span>"
-                )
 
-            data["advanced"]["syncthing"] = 0
-            result = None
-
-            if self.send_hash is True:
-                try:
-                    self.mutexdeploy.acquire()
-                    if data["name"] in self.hastable:
-                        if (self.hastable[data["name"]] + 10) > time:
-                            del self.hastable[data["name"]]
-                    if not data["name"] in self.hastable:
-                        if (
-                            "localisation_server" in data["descriptor"]["info"]
-                            and data["descriptor"]["info"]["localisation_server"] != ""
-                        ):
-                            localisation_server = data["descriptor"]["info"][
-                                "localisation_server"
-                            ]
-                        elif (
-                            "previous_localisation_server" in data["descriptor"]["info"]
-                            and data["descriptor"]["info"][
-                                "previous_localisation_server"
-                            ]
-                            != ""
-                        ):
-                            localisation_server = data["descriptor"]["info"][
-                                "previous_localisation_server"
-                            ]
-                        else:
-                            localisation_server = "global"
-
-                        dest_not_hash = (
-                            "/var/lib/pulse2/packages/sharing/"
-                            + localisation_server
-                            + "/"
-                            + data["name"]
-                        )
-                        dest = (
-                            "/var/lib/pulse2/packages/hash/"
-                            + localisation_server
-                            + "/"
-                            + data["name"]
-                        )
-
-                        if not os.path.exists(dest_not_hash):
-                            XmppMasterDatabase().adddeploy(
-                                idcommand,
-                                jidmachine,
-                                jidrelay,
-                                name,
-                                uuidmachine,
-                                title,
-                                "ABORT DESCRIPTOR INFO MISSING",
-                                sessiondeployementless,
-                                user=login,
-                                login=login,
-                                title=title,
-                                group_uuid=GUID,
-                                startcmd=start_date,
-                                endcmd=end_date,
-                                macadress=macadress,
-                                result="",
-                                syncthing=0,
-                            )
-                            msg.append(
-                                "<span class='log_err'>Destination package not find, localisation server must be missing in descriptor for %s [%s]</span>"
-                                % (name, uuidmachine)
-                            )
-                            logger.error(
-                                "Deployment %s on %s error : destination package not find, localisation server must be missing in descriptor "
-                                % (name, uuidmachine)
-                            )
-                            return False
-
-                        need_hash = False
-                        counter_no_hash = 0
-                        counter_hash = 0
-
-                        for file_not_hashed in os.listdir(dest_not_hash):
-                            counter_no_hash += 1
-
-                        if not os.path.exists(dest):
-                            need_hash = True
-                        else:
-                            if len(os.listdir(dest)) == 0:
-                                need_hash = True
-                            else:
-                                filelist = os.listdir(dest)
-                                for file_package in filelist:
-                                    file_package_no_hash = file_package.replace(
-                                        ".hash", ""
-                                    )
-                                    counter_hash += 1
-                                    if counter_hash == counter_no_hash:
-                                        if os.path.getmtime(
-                                            dest + "/" + file_package
-                                        ) < os.path.getmtime(
-                                            dest_not_hash + "/" + file_package_no_hash
-                                        ):
-                                            need_hash = True
-                            if counter_hash != counter_no_hash:
-                                need_hash = True
-
-                        if need_hash == True:
-                            generate_hash(
-                                localisation_server,
-                                data["name"],
-                                self.hashing_algo,
-                                data["packagefile"],
-                                self.keyAES32,
-                            )
-                        self.hastable[data["name"]] = time
-                except Exception:
-                    logger.error("%s" % (traceback.format_exc()))
-                finally:
-                    self.mutexdeploy.release()
-                content = b""
-                try:
-                    with open(dest + ".hash", "rb") as infile:
-                        content += infile.read()
-                        data["hash"] = {}
-                        data["hash"]["global"] = content.decode('utf-8')
-                        data["hash"]["type"] = self.hashing_algo
-
-                except Exception as e:
-                    logger.error(
-                        "Pulse is configured to check integrity of packages but the hashes have not been generated"
-                    )
-                    logger.error(str(e))
-                    msg.append(
-                        "<span class='log_err'>Pulse is configured to check integrity of packages but the hashes have not been generated</span>"
-                    )
-                    sessiondeployementless = name_random(5, "hashmissing")
-                    sessionid = sessiondeployementless
-                    state = "ERROR HASH MISSING"
-
-            if state != "ERROR HASH MISSING":
-                sessionid = self.send_session_command(
-                    jidrelay,
-                    "applicationdeploymentjson",
-                    data,
-                    datasession=None,
-                    encodebase64=False,
-                    prefix=prefixcommanddeploy,
-                )
-
-    if wol >= 1:
-        advancedparameter_syncthing = 0
-    else:
-        advancedparameter_syncthing = data["advanced"]["syncthing"]
     for msglog in msg:
         self.xmpplog(
             msglog,
@@ -1732,18 +1551,16 @@ def applicationdeploymentjson(
         endcmd=end_date,
         macadress=macadress,
         result=result,
-        syncthing=advancedparameter_syncthing,
     )
-    if "syncthing" not in data["advanced"] or data["advanced"]["syncthing"] == 0:
-        XmppMasterDatabase().addcluster_resources(
-            jidmachine,
-            jidrelay,
-            jidmachine,
-            sessionid,
-            login=login,
-            startcmd=start_date,
-            endcmd=end_date,
-        )
+    XmppMasterDatabase().addcluster_resources(
+        jidmachine,
+        jidrelay,
+        jidmachine,
+        sessionid,
+        login=login,
+        startcmd=start_date,
+        endcmd=end_date,
+    )
     return sessionid
 
 
@@ -1751,28 +1568,6 @@ def totimestamp(self, dt, epoch=datetime.datetime(1970, 1, 1)):
     td = dt - epoch
     # return td.total_seconds()
     return (td.microseconds + (td.seconds + td.days * 86400) * 10**6) / 10**6
-
-
-def syncthingdeploy(self):
-    iddeploylist = XmppMasterDatabase().deploysyncthingxmpp()
-    if len(iddeploylist) != 0:
-        for iddeploy in iddeploylist:
-            logging.debug(
-                "We correctly initialized the synching deployment for the group: %s"
-                % iddeploy
-            )
-            # The tables are created.
-            # We now call the syncthing master plugin
-            data = {"subaction": "initialisation", "iddeploy": iddeploy}
-            self.callpluginsubstitute(
-                "deploysyncthing",
-                data,
-                sessionid=name_randomplus(25, pref="deploysyncthing"),
-            )
-    else:
-        logging.debug(
-            "This is not a syncthing deployment, so we did not initialize it."
-        )
 
 
 def callpluginsubstitute(self, plugin, data, sessionid=None):
@@ -2068,7 +1863,6 @@ def read_conf_loaddeployment(objectxmpp):
     objectxmpp._sendwolgroup = types.MethodType(_sendwolgroup, objectxmpp)
     objectxmpp._addsetwol = types.MethodType(_addsetwol, objectxmpp)
 
-    objectxmpp.syncthingdeploy = types.MethodType(syncthingdeploy, objectxmpp)
 
     objectxmpp.callpluginsubstitute = types.MethodType(callpluginsubstitute, objectxmpp)
 

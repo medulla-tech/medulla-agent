@@ -35,9 +35,7 @@ import psutil
 from lib.agentconffile import (
     conffilename,
     conffilenametmp,
-    directoryconffile,
     medullaPath,
-    pulseTempDir,
 )
 from lib.configuration import (
     changeconnection,
@@ -67,7 +65,6 @@ from lib.networkinfo import (
     organizationbyuser,
 )
 from lib.reverseport import reverse_port_ssh
-from lib.syncthingapirest import conf_ars_deploy, iddevice, syncthing, syncthingprogram
 from lib.update_remote_agent import Update_Remote_Agent
 from lib.utils import (
     DEBUGPULSE,
@@ -317,12 +314,6 @@ class MUCBot(ClientXMPP):
         self.presencectrlsubscribe = "unavailable"
         self.concurrentquickdeployments = {}
 
-        # create dir for descriptor syncthing deploy
-        self.dirsyncthing = os.path.join(
-            os.path.dirname(os.path.realpath(__file__)), "syncthingdescriptor"
-        )
-        if not os.path.isdir(self.dirsyncthing):
-            os.makedirs(self.dirsyncthing, 0o755)
         ClientXMPP.__init__(self, jid.JID(conf.jidagent), conf.passwordconnection)
         laps_time_update_plugin = 3600
         laps_time_action_extern = 60
@@ -636,48 +627,6 @@ class MUCBot(ClientXMPP):
         if self.sub_updates.bare == "":
             self.sub_updates = jid.JID("master_upd@pulse")
 
-        if sys.platform.startswith("linux"):
-            if self.config.agenttype in ["relayserver"]:
-                self.fichierconfsyncthing = os.path.join(
-                    self.config.syncthing_home, "config.xml"
-                )
-                conf_ars_deploy(
-                    self.config.syncthing_port,
-                    configfile=self.fichierconfsyncthing,
-                    deviceName="pulse",
-                )
-            else:
-                self.fichierconfsyncthing = os.path.join(
-                    os.path.expanduser("~pulseuser"),
-                    ".config",
-                    "syncthing",
-                    "config.xml",
-                )
-            self.tmpfile = "/tmp/confsyncting.txt"
-        elif sys.platform.startswith("win"):
-            self.fichierconfsyncthing = os.path.join(
-                directoryconffile(), "syncthing", "config.xml"
-            )
-            self.tmpfile = os.path.join(pulseTempDir(), "confsyncting.txt")
-        elif sys.platform.startswith("darwin"):
-            self.fichierconfsyncthing = os.path.join(
-                directoryconffile(), "syncthing", "config.xml"
-            )
-            self.tmpfile = "/tmp/confsyncting.txt"
-        # TODO: Disable this try if synthing is not activated. Prevent backtraces
-        if self.config.syncthing_on and os.path.isfile(self.fichierconfsyncthing):
-            try:
-                hostnameiddevice = None
-                if self.boundjid.domain == "pulse":
-                    hostnameiddevice = "pulse"
-                self.deviceid = iddevice(
-                    configfile=self.fichierconfsyncthing, deviceName=hostnameiddevice
-                )
-            except Exception:
-                self.deviceid = ""
-        else:
-            self.deviceid = ""
-
         if self.config.agenttype in ["relayserver"]:
             # We remove the start sessions of the agent.
             # As long as the Relayserver Agent isn't started, the sesion queues
@@ -881,8 +830,6 @@ class MUCBot(ClientXMPP):
             self.schedule(
                 "execcmdfile", laps_time_action_extern, self.execcmdfile, repeat=True
             )
-        if self.config.sched_init_syncthing:
-            self.schedule("initsyncthing", 15, self.initialise_syncthing, repeat=False)
 
         # Alternatf Configuration agent Machine
         self.brestartbot = False
@@ -1671,414 +1618,6 @@ class MUCBot(ClientXMPP):
                         "error_session_grafcet_" + os.path.basename(filenamejson),
                     ),
                 )
-
-    # syncthing function
-    def is_exist_folder_id(self, idfolder, config):
-        for folder in config["folders"]:
-            if folder["id"] == idfolder:
-                return True
-        return False
-
-    def add_folder_dict_if_not_exist_id(self, dictaddfolder, config):
-        if not self.is_exist_folder_id(dictaddfolder["id"], config):
-            config["folders"].append(dictaddfolder)
-            return True
-        return False
-
-    def add_device_in_folder_if_not_exist(
-        self, folderid, keydevice, config, introducedBy=""
-    ):
-        result = False
-        for folder in config["folders"]:
-            if folderid == folder["id"]:
-                # folder trouve
-                for device in folder["devices"]:
-                    if device["deviceID"] == keydevice:
-                        # device existe
-                        result = False
-                new_device = {"deviceID": keydevice, "introducedBy": introducedBy}
-                folder["devices"].append(new_device)
-                result = True
-        return result
-
-    def is_exist_device_in_config(self, keydevicesyncthing, config):
-        for device in config["devices"]:
-            if device["deviceID"] == keydevicesyncthing:
-                return True
-        return False
-
-    def add_device_syncthing(
-        self,
-        keydevicesyncthing,
-        namerelay,
-        config,
-        introducer=False,
-        autoAcceptFolders=False,
-        address=["dynamic"],
-    ):
-        # test si device existe
-        for device in config["devices"]:
-            if device["deviceID"] == keydevicesyncthing:
-                result = False
-        logger.debug("add device syncthing %s" % keydevicesyncthing)
-        dsyncthing_tmp = self.syncthing.create_template_struct_device(
-            namerelay,
-            str(keydevicesyncthing),
-            introducer=introducer,
-            autoAcceptFolders=autoAcceptFolders,
-            address=address,
-        )
-
-        logger.debug(
-            "add device [%s]syncthing to ars %s\n%s"
-            % (keydevicesyncthing, namerelay, json.dumps(dsyncthing_tmp, indent=4))
-        )
-
-        config["devices"].append(dsyncthing_tmp)
-        return dsyncthing_tmp
-
-    def clean_pendingFolders_ignoredFolders_in_devices(self, config):
-        for device in config["devices"]:
-            if "pendingFolders" in device:
-                del device["pendingFolders"]
-            if "ignoredFolders" in device:
-                del device["ignoredFolders"]
-
-    def pendingdevice_accept(self, config):
-        modif = False
-        if "pendingDevices" in config and len(config["pendingDevices"]) != 0:
-            # print "device trouve"
-            for pendingdevice in config["pendingDevices"]:
-                logger.info("pendingdevice %s" % pendingdevice)
-                # exist device?
-                if not self.is_exist_device_in_config(
-                    pendingdevice["deviceID"], config
-                ):
-                    # add device
-                    if pendingdevice["name"] == "":
-                        continue
-                    self.add_device_syncthing(
-                        pendingdevice["deviceID"],
-                        pendingdevice["name"],
-                        config,
-                        introducer=False,
-                        autoAcceptFolders=False,
-                        address=["dynamic"],
-                    )
-                    modif = True
-                else:
-                    pass
-        # self.clean_pending(config)
-        return modif
-
-    def synchro_synthing(self):
-        if not self.config.syncthing_on:
-            return
-        self.syncthingreconfigure = False
-        logger.debug("synchro_synthing")
-        # update syncthing
-        if self.config.agenttype in ["relayserver"]:
-            self.clean_old_partage_syncting()
-        try:
-            config = self.syncthing.get_config()  # content all config
-        except Exception:
-            return
-        if len(config) == 0:
-            return
-        if "pendingDevices" in config and len(config["pendingDevices"]) > 0:
-            if self.pendingdevice_accept(config):
-                self.syncthingreconfigure = True
-            config["pendingDevices"] = []
-        if "remoteIgnoredDevices" in config:
-            config["remoteIgnoredDevices"] = []
-        if "defaultFolderPath" in config["options"]:
-            # pas de pathfolder definie. warning.
-            defaultFolderPath = config["options"]["defaultFolderPath"]
-            for de in config["devices"]:
-                if "pendingFolders" in de and len(de["pendingFolders"]) > 0:
-                    # add folder
-                    for devicefolder in de["pendingFolders"]:
-                        path_folder = os.path.join(
-                            defaultFolderPath, devicefolder["id"]
-                        )
-                        newfolder = self.syncthing.create_template_struct_folder(
-                            devicefolder["label"], path_folder, id=devicefolder["id"]
-                        )
-                        logging.debug("add shared folder %s" % path_folder)
-                        logger.info("add device in folder %s" % devicefolder["id"])
-                        self.add_folder_dict_if_not_exist_id(newfolder, config)
-                        self.add_device_in_folder_if_not_exist(
-                            devicefolder["id"], de["deviceID"], config
-                        )
-                        self.syncthingreconfigure = True
-            if self.syncthingreconfigure:
-                self.syncthing.post_config(config)
-                time.sleep(3)
-                self.syncthing.post_restart()
-                time.sleep(1)
-                self.syncthing.reload_config()
-            else:
-                self.syncthing.validate_chang_config()
-
-    def clean_old_descriptor_syncting(self, pathdescriptor):
-        duration = 3
-        onlyfiles = [
-            os.path.join(pathdescriptor, f)
-            for f in os.listdir(pathdescriptor)
-            if os.path.isfile(os.path.join(pathdescriptor, f))
-        ]
-        timestampnew = time.time()
-        for f in onlyfiles:
-            if ((timestampnew - os.stat(f).st_mtime) / 3600) > duration:
-                os.remove(f)
-
-    def clean_old_partage_syncting(self):
-        """
-        This function helps to clean old syncthing shares.
-        A share ends after 3 hours ( duration variable )
-        """
-        try:
-            self.syncthing
-        except Exception:
-            return
-        duration = 3.0
-        syncthingroot = self.getsyncthingroot()
-        if not os.path.exists(syncthingroot):
-            os.makedirs(syncthingroot)
-        sharefolder = [x for x in os.listdir(syncthingroot)]
-        listflo = []
-        for folder in sharefolder:
-            folderpart = os.path.join(syncthingroot, folder)
-            exist = self.syncthing.is_exist_folder_id(folder)
-            if not exist:
-                # If there is no shared folder, we remove the useless files from the share
-                # listflo.append(folderpart)
-                pass
-            if ((time.time() - os.stat(folderpart).st_mtime) / 3600) > duration:
-                if exist:
-                    # Shares older from 3 hours must be deleted
-                    # self.syncthing.del_folder(folder)
-                    self.syncthing.delete_folder_pulse_deploy(folder, reload=False)
-                    listflo.append(folderpart)
-        self.syncthing.validate_chang_config()
-        for deletedfolder in listflo:
-            if os.path.isdir(deletedfolder):
-                try:
-                    logger.debug("Removing the shared folder %s" % deletedfolder)
-                    shutil.rmtree(deletedfolder)
-                except OSError:
-                    logger.error(
-                        "Error while removing the shared folder %s" % (deletedfolder)
-                    )
-                    logger.error("\n%s" % (traceback.format_exc()))
-
-    def getsyncthingroot(self):
-        syncthingroot = ""
-        if self.config.agenttype in ["relayserver"]:
-            return self.config.syncthing_share
-        if sys.platform.startswith("win"):
-            syncthingroot = os.path.join(medullaPath(), "var", "syncthing")
-        elif sys.platform.startswith("linux"):
-            syncthingroot = os.path.join(os.path.expanduser("~pulseuser"), "syncthing")
-        elif sys.platform.startswith("darwin"):
-            syncthingroot = os.path.join(medullaPath(), "var", "syncthing")
-
-        return syncthingroot
-
-    def scan_syncthing_deploy(self):
-        if not self.config.syncthing_on:
-            return
-        self.clean_old_partage_syncting()
-        self.clean_old_descriptor_syncting(self.dirsyncthing)
-        listfilearssyncthing = [
-            os.path.join(self.dirsyncthing, x)
-            for x in os.listdir(self.dirsyncthing)
-            if x.endswith("ars")
-        ]
-
-        # get the root for the sync folders
-        syncthingroot = self.getsyncthingroot()
-
-        for filears in listfilearssyncthing:
-            try:
-                syncthingtojson = managepackage.loadjsonfile(filears)
-            except Exception:
-                syncthingtojson = None
-
-            if syncthingtojson is not None:
-                namesearch = os.path.join(
-                    syncthingroot, syncthingtojson["objpartage"]["repertoiredeploy"]
-                )
-                # verify le contenue de namesearch
-                if os.path.isdir(namesearch):
-                    logging.debug("deploy transfert syncthing : %s" % namesearch)
-                    # Get the deploy json
-                    filedeploy = os.path.join("%s.descriptor" % filears[:-4])
-                    deploytojson = managepackage.loadjsonfile(filedeploy)
-                    # Now we have :
-                    #   - the .ars file root in filears
-                    #   - it's json in syncthingtojson
-                    #   - the .descriptor file root in filedeploy
-                    #   - it's json in deploytojson
-                    #
-                    # We need to copy the content of namesearch into the tmp
-                    # package dirl
-                    packagedir = managepackage.packagedir()
-                    logging.warning(packagedir)
-                    for dirname in os.listdir(namesearch):
-                        if dirname != ".stfolder":
-                            # clean the dest package to be sure
-                            try:
-                                shutil.rmtree(os.path.join(packagedir, dirname))
-                                logging.debug(
-                                    "clean package before copy %s"
-                                    % (os.path.join(packagedir, dirname))
-                                )
-                            except OSError:
-                                pass
-                            try:
-                                self.xmpplog(
-                                    "Transfer complete on machine %s\n "
-                                    "Start Deployement" % self.boundjid.bare,
-                                    type="deploy",
-                                    sessionname=syncthingtojson["sessionid"],
-                                    priority=-1,
-                                    action="xmpplog",
-                                    who="",
-                                    how="",
-                                    why=self.boundjid.bare,
-                                    module="Deployment | Syncthing",
-                                    date=None,
-                                    fromuser="",
-                                    touser="",
-                                )
-                                shutil.copytree(
-                                    os.path.join(namesearch, dirname),
-                                    os.path.join(packagedir, dirname),
-                                )
-
-                                logging.debug(
-                                    "copy %s to %s"
-                                    % (
-                                        os.path.join(namesearch, dirname),
-                                        os.path.join(packagedir, dirname),
-                                    )
-                                )
-                                try:
-                                    logging.debug("Delete %s" % filears)
-                                    os.remove(filears)
-                                except Exception:
-                                    logging.warning("%s no exist" % filears)
-                                try:
-                                    logging.debug("delete %s" % filedeploy)
-                                    os.remove(filedeploy)
-                                except Exception:
-                                    logging.warning("%s does no exist" % filedeploy)
-
-                                dataerreur = {
-                                    "action": "resultapplicationdeploymentjson",
-                                    "sessionid": syncthingtojson["sessionid"],
-                                    "ret": 255,
-                                    "base64": False,
-                                    "data": {"msg": "error deployement"},
-                                }
-
-                                transfertdeploy = {
-                                    "action": "applicationdeploymentjson",
-                                    "sessionid": syncthingtojson["sessionid"],
-                                    "data": deploytojson,
-                                    "ret": 0,
-                                    "base64": False,
-                                }
-                                msg = {
-                                    "from": syncthingtojson["objpartage"]["cluster"][
-                                        "elected"
-                                    ],
-                                    "to": self.boundjid.bare,
-                                    "type": "chat",
-                                }
-                                logging.debug("call  applicationdeploymentjson")
-                                logging.debug(
-                                    "%s " % json.dumps(transfertdeploy, indent=4)
-                                )
-                                call_plugin(
-                                    transfertdeploy["action"],
-                                    self,
-                                    transfertdeploy["action"],
-                                    transfertdeploy["sessionid"],
-                                    transfertdeploy["data"],
-                                    msg,
-                                    dataerreur,
-                                )
-                                logging.warning("SEND MASTER")
-                                datasend = {
-                                    "action": "deploysyncthing",
-                                    "sessionid": syncthingtojson["sessionid"],
-                                    "data": {
-                                        "subaction": "counttransfertterminate",
-                                        "iddeploybase": syncthingtojson["objpartage"][
-                                            "syncthing_deploy_group"
-                                        ],
-                                    },
-                                    "ret": 0,
-                                    "base64": False,
-                                }
-                                strr = json.dumps(datasend)
-                                logging.warning("SEND MASTER %s : " % strr)
-                                logging.error("send to master")
-                                logging.error("%s " % strr)
-
-                                self.send_message(
-                                    mto=self.agentmaster, mbody=strr, mtype="chat"
-                                )
-                            except Exception:
-                                logging.error(
-                                    "The package's copy %s to %s failed"
-                                    % (dirname, packagedir)
-                                )
-                                logger.error("\n%s" % (traceback.format_exc()))
-                else:
-                    # we look if we have informations about the transfert
-                    # print
-                    # self.syncthing.get_db_status(syncthingtojson['id_deploy'])
-                    logging.debug(
-                        "Recherche la completion de transfert %s" % namesearch
-                    )
-                    result = self.syncthing.get_db_completion(
-                        syncthingtojson["objpartage"]["repertoiredeploy"],
-                        self.syncthing.device_id,
-                    )
-                    if (
-                        "syncthing_deploy_group" in syncthingtojson["objpartage"]
-                        and len(self.syncthing.device_id) > 40
-                    ):
-                        if "completion" in result and result["completion"] != 0:
-                            datasend = {
-                                "action": "deploysyncthing",
-                                "sessionid": syncthingtojson["sessionid"],
-                                "data": {
-                                    "subaction": "completion",
-                                    "iddeploybase": syncthingtojson["objpartage"][
-                                        "syncthing_deploy_group"
-                                    ],
-                                    "completion": result["completion"],
-                                    "jidfull": self.boundjid.full,
-                                },
-                                "ret": 0,
-                                "base64": False,
-                            }
-                            strr = json.dumps(datasend)
-                            self.send_message(
-                                mto=syncthingtojson["objpartage"]["agentdeploy"],
-                                mbody=strr,
-                                mtype="chat",
-                            )
-            else:
-                # todo supprimer le fichier ars et descriptor.
-                # signaler l'erreur de decodage du fichier json.
-                logger.error("\n%s" % (traceback.format_exc()))
-
-    # end syncthing function
 
     def execcmdfile(self):
         """
@@ -2918,77 +2457,6 @@ class MUCBot(ClientXMPP):
             logger.error(
                 "We encountered the backtrace: \n%s" % (traceback.format_exc())
             )
-
-    def initialise_syncthing(self):
-        try:
-            self.config.syncthing_on
-        except NameError:
-            self.config.syncthing_on = False
-
-        if self.config.syncthing_on:
-            logger.info("Initialisation of syncthing in progress.")
-            if self.config.agenttype not in ["relayserver"]:
-                if self.config.sched_check_syncthing_deployment:
-                    self.schedule(
-                        "scan_syncthing_deploy",
-                        55,
-                        self.scan_syncthing_deploy,
-                        repeat=True,
-                    )
-            if self.config.sched_check_synthing_config:
-                self.schedule(
-                    "synchro_synthing", 60, self.synchro_synthing, repeat=True
-                )
-            if logger.level <= 10:
-                console = False
-                browser = True
-            self.Ctrlsyncthingprogram = syncthingprogram(
-                agenttype=self.config.agenttype
-            )
-            self.Ctrlsyncthingprogram.restart_syncthing()
-
-            if not os.path.isfile(self.fichierconfsyncthing):
-                logger.warning(
-                    "Syncthing config not found: %s. Using degraded mode."
-                    % self.fichierconfsyncthing
-                )
-                return
-
-            try:
-                self.syncthing = syncthing(
-                    configfile=self.fichierconfsyncthing,
-                    port=self.config.syncthing_gui_port,
-                )
-                if logger.level <= 10:
-                    self.syncthing.save_conf_to_file(self.tmpfile)
-                else:
-                    if os.path.isfile(self.tmpfile):
-                        try:
-                            os.remove(self.tmpfile)
-                        except OSError:
-                            logging.error(
-                                "We failed to remove the file %s" % self.tmpfile
-                            )
-
-            except KeyError as keyerror:
-                logging.error(
-                    "The %s key is missing in your syncthing config file" % keyerror
-                )
-
-            except Exception as e:
-                logging.error(
-                    "The initialisation of syncthing failed with the error %s: "
-                    % str(e)
-                )
-                logger.error(
-                    "We hit the following backtrace: \n%s" % traceback.format_exc()
-                )
-                logger.error("Syncthing is not functionnal. Using the degraded mode")
-
-            logger.info("Initialisation of syncthing finished.")
-
-        else:
-            logger.warning("Syncthing is disabled, we won't initialise it.")
 
     def send_message_agent(
         self, mto, mbody, msubject=None, mtype=None, mhtml=None, mfrom=None, mnick=None
@@ -4077,7 +3545,6 @@ AGENT %s ERROR TERMINATE""" % (
             "adorgbyuser": "",
             "kiosk_presence": test_kiosk_presence(),
             "countstart": save_count_start(),
-            "keysyncthing": self.deviceid,
             "uuid_serial_machine": serialnumbermachine(),
             "updatingagent": self.config.updating,
         }
@@ -4101,11 +3568,6 @@ AGENT %s ERROR TERMINATE""" % (
         except Exception as e:
             logging.error("%s error on file config monitoring" % str(e))
 
-        if self.config.agenttype in ["relayserver"]:
-            try:
-                dataobj["syncthing_port"] = self.config.syncthing_port
-            except Exception:
-                pass
         if self.geodata is not None:
             dataobj["geolocalisation"] = self.geodata.localisation
         else:

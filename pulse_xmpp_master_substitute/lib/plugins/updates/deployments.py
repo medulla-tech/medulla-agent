@@ -415,7 +415,7 @@ def create_deployment(candidate, start_date, end_date):
     )
     MscDatabase().xmpp_create_CommandsOnHostPhasedeploykiosk(com_on_host.id)
     XmppMasterDatabase().addlogincommand(
-        CREATOR, command.id, "", "", "", "", "", 0, 0, 0, 0, {}
+        CREATOR, command.id, "", "", "", "", "", 0, 0, 0, {}
     )
 
 
