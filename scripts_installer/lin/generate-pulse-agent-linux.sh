@@ -183,6 +183,7 @@ update_installer_scripts() {
 		-e "s/@@BASE_URL@@/$(sed_escape ${BASE_URL})/" \
 		-e "s/@@AGENT_VERSION@@/${AGENT_VERSION}/" \
 		-e "s/@@KIOSK_VERSION@@/${KIOSK_VERSION}/" \
+		-e "s/@@GLPI_AGENT_VERSION@@/${GLPI_AGENT_VERSION}/" \
 		-e "s/@@VNC_PASSWORD@@/${VNC_PASSWORD}/" \
 		-e "s/@@SSH_PORT@@/${SSH_PORT}/" \
 		install-pulse-agent-linux.sh.in \
