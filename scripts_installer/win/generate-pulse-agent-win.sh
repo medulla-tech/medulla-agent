@@ -86,7 +86,6 @@ slixmpp-1.8.5.tar.gz \
 autocommand-2.2.2-py3-none-any.whl \
 jaraco.context-4.3.0-py3-none-any.whl \
 pycparser-2.21-py2.py3-none-any.whl \
-syncthing2-2.4.4-py3-none-any.whl \
 bcrypt-4.0.1-cp36-abi3-win_amd64.whl \
 jaraco.functools-3.6.0-py3-none-any.whl \
 pycryptodome-3.18.0-cp35-abi3-win_amd64.whl \

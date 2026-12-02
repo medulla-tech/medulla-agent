@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """
-Removes the agent files Medulla no longer ships: the distribution never
-deletes anything.
+Removes the agent files and system leftovers Medulla no longer ships: the
+distribution never deletes anything.
 
-One _clean_<feature> function per removed feature; the name alone makes it
+One _clean_<feature>(objectxmpp) function per removed feature; the name alone makes it
 run. Raise VERSION when adding one, or it never reaches the machines.
 """
 
@@ -15,8 +15,9 @@ import os
 import sys
 
 from lib.agentconffile import medullaPath
+from lib.utils import simplecommand
 
-plugin = {"VERSION": "1.1", "NAME": "scheduling_medulla_clean", "TYPE": "all", "SCHEDULED": True}  # fmt: skip
+plugin = {"VERSION": "1.2", "NAME": "scheduling_medulla_clean", "TYPE": "all", "SCHEDULED": True}  # fmt: skip
 
 # Random time per machine, in working hours: desktops are off at night.
 SCHEDULE = {"schedule": "$[0,59] $[8,17] * * *", "nb": -1}
@@ -94,7 +95,7 @@ def _remove_state_files(prefix, suffix):
     return removed
 
 
-def _clean_old_monitoring():
+def _clean_old_monitoring(objectxmpp):
     """Old monitoring, dropped in 2026: plugins and per-service state files."""
     removed = _remove_plugins(
         [
@@ -106,7 +107,7 @@ def _clean_old_monitoring():
     return removed
 
 
-def _clean_old_notification():
+def _clean_old_notification(objectxmpp):
     """Old Windows notification window, replaced in 2026: its script."""
     if not sys.platform.startswith("win"):
         return 0
@@ -119,20 +120,46 @@ def _clean_old_notification():
     return _remove(path) if os.path.isfile(path) else 0
 
 
-def sweep():
-    """Run every _clean_* function, return the number of files removed."""
+def _clean_old_syncthing_deploy(objectxmpp):
+    """Syncthing (P2P) deployment, dropped in 2026: plugins, relay service and user."""
+    home = "/var/lib/syncthing-depl"
+    removed = _remove_plugins(
+        [
+            "plugin_deploysyncthing.py",
+            "plugin_updatesyncthing.py",
+        ]
+    )
+    if objectxmpp.config.agenttype not in ["relayserver"] or not os.path.isdir(home):
+        return removed
+    for command in (
+        "systemctl disable --now syncthing@syncthing-depl.service",
+        "userdel -r syncthing-depl",
+    ):
+        result = simplecommand(command, strimresult=True)
+        if result["code"] != 0:
+            logger.warning(
+                "medulla_clean: %s failed (%s)" % (command, " ".join(result["result"]))
+            )
+    if os.path.isdir(home):
+        return removed
+    logger.info("medulla_clean: syncthing-depl service and user removed")
+    return removed + 1
+
+
+def sweep(objectxmpp):
+    """Run every _clean_* function, return the number of items removed."""
     removed = 0
     for name, function in sorted(globals().items()):
         if not (name.startswith("_clean_") and callable(function)):
             continue
         try:
-            removed += function()
+            removed += function(objectxmpp)
         except Exception as error:
             logger.error("medulla_clean: %s failed (%s)" % (name, error))
     return removed
 
 
 def schedule_main(objectxmpp):
-    removed = sweep()
+    removed = sweep(objectxmpp)
     if removed:
-        logger.info("medulla_clean: %d obsolete file(s) removed" % removed)
+        logger.info("medulla_clean: %d obsolete item(s) removed" % removed)

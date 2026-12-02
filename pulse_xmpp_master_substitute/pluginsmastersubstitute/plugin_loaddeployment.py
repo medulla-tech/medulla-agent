@@ -731,24 +731,19 @@ def applicationdeployjsonuuid(
             )
             grparray = []
             jidarray = []
-            keysyncthingarray = []
 
             for machine in dupplicate_machines:
                 grparray.append(machine["groupdeploy"])
                 jidarray.append(machine["jid"])
-                keysyncthingarray.append(machine["keysyncthing"])
 
             grparray = list(set(grparray))
             jidarray = list(set(jidarray))
-            keysyncthingarray = list(set(keysyncthingarray))
             jidrelay = ",".join(grparray)
             jidmachine = ",".join(jidarray)
-            keysyncthing = ",".join(keysyncthingarray)
             raise Exception("MultipleResultsFound")
 
         jidrelay = objmachine["groupdeploy"]
         jidmachine = objmachine["jid"]
-        keysyncthing = objmachine["keysyncthing"]
         if (
             jidmachine is not None
             and jidmachine != ""
@@ -887,7 +882,6 @@ def applicationdeployjsonuuid(
                 title=title,
                 macadress=macadress,
                 GUID=GUID,
-                keysyncthing=keysyncthing,
                 nbdeploy=nbdeploy,
                 wol=wol,
                 msg=msg,
@@ -1062,7 +1056,6 @@ def applicationdeploymentjson(
     title=None,
     macadress=None,
     GUID=None,
-    keysyncthing="",
     nbdeploy=-1,
     wol=0,
     msg=[],
@@ -1085,7 +1078,6 @@ def applicationdeploymentjson(
     logger.debug("PARAMETER title (%s)" % (title))
     logger.debug("PARAMETER macadress (%s)" % (macadress))
     logger.debug("PARAMETER GUID (%s)" % (GUID))
-    logger.debug("PARAMETER keysyncthing (%s)" % (keysyncthing))
     logger.debug("PARAMETER nbdeploy (%s)" % (nbdeploy))
     logger.debug("PARAMETER wol (%s)" % (wol))
     logger.debug("PARAMETER msg (%s)" % (msg))

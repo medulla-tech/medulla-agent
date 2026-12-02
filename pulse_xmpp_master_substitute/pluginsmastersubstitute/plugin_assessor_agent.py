@@ -851,7 +851,6 @@ def Algorithm_Rule_Attribution_Agent_Relay_Server(
             "action": "resultconnectionconf",
             "sessionid": data["sessionid"],
             "data": z1,
-            "syncthing": objectxmpp.assessor_agent_announce_server,
             "ret": 0,
         }
         if len(listars) == 0:
@@ -1060,7 +1059,6 @@ def sendErrorConnectionConf(objectxmpp, session, msg):
         "action": "resultconnectionconf",
         "sessionid": session,
         "data": [],
-        "syncthing": "",
         "ret": 255,
     }
     objectxmpp.send_message(mto=msg["from"], mbody=json.dumps(response), mtype="chat")
@@ -1128,14 +1126,6 @@ def read_conf_assessor(objectxmpp):
             else:
                 logger.error("keyAES32 Key AES 32 char [Mandatory parameter keyAES32]")
                 objectxmpp.assessor_agent_errorconf = True
-
-            if Config.has_option("parameters", "announce_server"):
-                objectxmpp.assessor_agent_announce_server = Config.get(
-                    "parameters", "announce_server"
-                )
-            else:
-                objectxmpp.assessor_agent_announce_server = "default"
-                logger.warning("announce_server for syncthing default value is default")
 
             if Config.has_option("parameters", "simultaneous_processing"):
                 objectxmpp.simultaneous_processing = Config.getint(
@@ -1242,7 +1232,6 @@ def message_config(nameplugin, pathfileconf):
         serverip : IP of default ARS (or its FQDN if it can be resolved by the clients)
         port : Port of default ARS
         guacamole_baseurl : Guacamole base url of default ARS
-        announce_server : Syncthing announce server url of default ARS
         showinfomachine : list of names of the machines whose information we want displayed
         keyAES32 : List of AES keys for checking the agent"""
         % pathfileconf
@@ -1262,11 +1251,6 @@ def message_config(nameplugin, pathfileconf):
     logger.error("# The location of the guacamole server.")
     logger.error(
         "guacamole_baseurl = http://192.168.56.2/guacamole/ #Mandatory parameter"
-    )
-    logger.error("#for syncthing")
-    logger.error(
-        "announce_server = https://192.168.56.2:8443/?id=IGQIW2T"
-        "-OHEFK3P-JHSB6KH-OHHYABS-YEWJRVC-M6F4NLZ-D6U55ES-VXIVMA3"
     )
     logger.error("#for authentification key AES 32 chars")
     logger.error("keyAES32 = abcdefghijklnmopqrstuvwxyz012345")

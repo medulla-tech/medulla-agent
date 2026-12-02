@@ -540,41 +540,6 @@ class confParameter:
                 if os.path.exists(path_reconf_nomade):
                     os.remove(path_reconf_nomade)
 
-        if self.agenttype == "relayserver":
-            self.syncthing_share = "/var/lib/syncthing-depl/depl_share"
-            self.syncthing_home = "/var/lib/syncthing-depl/.config/syncthing"
-
-            self.syncthing_port = 23000
-            if Config.has_option("syncthing-deploy", "syncthing_port"):
-                self.syncthing_port = Config.getint(
-                    "syncthing-deploy", "syncthing_port"
-                )
-
-            self.syncthing_gui_port = 8385
-            if Config.has_option("syncthing-deploy", "syncthing_gui_port"):
-                self.syncthing_gui_port = Config.getint(
-                    "syncthing-deploy", "syncthing_gui_port"
-                )
-
-            if Config.has_option("syncthing-deploy", "syncthing_share"):
-                self.syncthing_share = Config.get("syncthing-deploy", "syncthing_share")
-        else:
-            self.syncthing_home = "/var/lib/pulse2/.config/syncthing"
-            self.syncthing_gui_port = 8384
-
-        if Config.has_option("syncthing-deploy", "syncthing_home"):
-            self.syncthing_home = Config.get("syncthing-deploy", "syncthing_home")
-
-        if Config.has_option("syncthing", "activation"):
-            self.syncthing_on = Config.getboolean("syncthing", "activation")
-        else:
-            self.syncthing_on = True
-
-        if self.syncthing_on:
-            logger.debug("Syncthing have been activated.")
-        else:
-            logger.debug("Syncthing have not been activated by configuration.")
-
         self.moderelayserver = "static"
         if Config.has_option("type", "moderelayserver"):
             self.moderelayserver = Config.get("type", "moderelayserver")
@@ -931,9 +896,6 @@ class confParameter:
         self.sched_session_reload = True
         self.sched_check_events = True
         self.sched_check_cmd_file = True
-        self.sched_init_syncthing = True
-        self.sched_check_syncthing_deployment = True
-        self.sched_check_synthing_config = True
         if Config.has_option("switch_scheduling", "sched_remove_ban"):
             self.sched_remove_ban = Config.getboolean(
                 "switch_scheduling", "sched_remove_ban"
@@ -1002,21 +964,6 @@ class confParameter:
         if Config.has_option("switch_scheduling", "sched_check_cmd_file"):
             self.sched_check_cmd_file = Config.getboolean(
                 "switch_scheduling", "sched_check_cmd_file"
-            )
-
-        if Config.has_option("switch_scheduling", "sched_init_syncthing"):
-            self.sched_init_syncthing = Config.getboolean(
-                "switch_scheduling", "sched_init_syncthing"
-            )
-
-        if Config.has_option("switch_scheduling", "sched_check_synthing_config"):
-            self.sched_check_synthing_config = Config.getboolean(
-                "switch_scheduling", "sched_check_synthing_config"
-            )
-
-        if Config.has_option("switch_scheduling", "sched_check_syncthing_deployment"):
-            self.sched_check_syncthing_deployment = Config.getboolean(
-                "switch_scheduling", "sched_check_syncthing_deployment"
             )
 
         self.excludedplugins = []

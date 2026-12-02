@@ -2827,47 +2827,6 @@ def is_connectedServer(ip, port):
         sock.close()
 
 
-class Program:
-    def __init__(self):
-        self.programlist = {}
-        self.logger = logging.getLogger()
-
-    def startprogram(self, pathprogram, uniqexecutablename):
-        # ['/bin/vikings', '-input', 'eggs.txt', '-output', 'spam spam.txt', '-cmd', "echo '$MONEY'"]
-        # p = subprocess.Popen(args) # Success!
-        # flag windows ->
-        # https://docs.microsoft.com/fr-fr/windows/desktop/ProcThread/process-creation-flags
-
-        if sys.platform.startswith("win"):
-            CREATE_NEW_PROCESS_GROUP = 0x00000200
-            DETACHED_PROCESS = 0x00000008
-            progrm = subprocess.Popen(
-                pathprogram,
-                shell=False,
-                creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
-                close_fds=True,
-            )
-            self.programlist[uniqexecutablename] = progrm
-        elif sys.platform.startswith("linux") or sys.platform.startswith("darwin"):
-            progrm = subprocess.Popen(
-                pathprogram, shell=True, stdout=None, stderr=None, close_fds=True
-            )
-            self.programlist[uniqexecutablename] = progrm
-        else:
-            self.logger.error(
-                "The launch command for syncthing is not implemented for this OS"
-            )
-
-    def stopprogram(self, uniqexecutablename):
-        subprocess.Popen.kill(self.programlist[uniqexecutablename])
-        del self.programlist[uniqexecutablename]
-
-    def stopallprogram(self):
-        for prog in self.programlist:
-            subprocess.Popen.kill(self.programlist[prog])
-        self.programlist.clear()
-
-
 def check_socket_status(port):
     """
     Vérifie l'état d'un port socket.
