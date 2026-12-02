@@ -305,11 +305,11 @@ update_config_file() {
 
 update_generation_options_file() {
     # Save arguments to file for future use
-    echo "--conf-xmppserver=${PUBLIC_XMPP_SERVER_ADDRESS} --conf-xmppport=${PUBLIC_XMPP_SERVER_PORT} --conf-xmpppasswd=${PUBLIC_XMPP_SERVER_PASSWORD} --aes-key=${AES_KEY} --xmpp-passwd=${XMPP_SERVER_PASSWORD} --chat-domain=${CHAT_DOMAIN} ${INVENTORY_TAG_OPTIONS} ${URL_OPTION} ${DISABLE_VNC} ${VNC_PORT_OPTIONS} ${VNC_PASSWORD_OPTIONS} ${SSH_PORT_OPTIONS} ${DISABLE_RDP} ${DISABLE_INVENTORY} ${ENABLE_GEOLOC} ${UPDATESERVER_OPTIONS}" > .generation_options
+    echo "--conf-xmppserver=${PUBLIC_XMPP_SERVER_ADDRESS} --conf-xmppport=${PUBLIC_XMPP_SERVER_PORT} --conf-xmpppasswd=${PUBLIC_XMPP_SERVER_PASSWORD} --aes-key=${AES_KEY} --xmpp-passwd=${XMPP_SERVER_PASSWORD} --chat-domain=${CHAT_DOMAIN} ${URL_OPTION} ${DISABLE_VNC} ${VNC_PORT_OPTIONS} ${VNC_PASSWORD_OPTIONS} ${SSH_PORT_OPTIONS} ${DISABLE_RDP} ${DISABLE_INVENTORY} ${ENABLE_GEOLOC} ${UPDATESERVER_OPTIONS}" > .generation_options
     # Update generation_options var
     if [ -e .generation_options ]; then
        colored_echo blue "Extracting parameters from previous options file (.generation_options)."
-       GENERATION_OPTIONS=$(cat .generation_options)
+       GENERATION_OPTIONS="$(cat .generation_options) ${INVENTORY_TAG_OPTIONS}"
     fi
 }
 
