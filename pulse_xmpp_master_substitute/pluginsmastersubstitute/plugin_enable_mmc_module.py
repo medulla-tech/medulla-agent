@@ -27,7 +27,7 @@ import json
 
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.0", "NAME": "enable_mmc_module", "TYPE": "substitute"}  # fmt: skip
+plugin = {"VERSION": "1.1", "NAME": "enable_mmc_module", "TYPE": "substitute"}  # fmt: skip
 
 
 def action(xmppobject, action, sessionid, data, message, ret, dataobj):
@@ -40,7 +40,6 @@ def action(xmppobject, action, sessionid, data, message, ret, dataobj):
         listmodule = [
             "base",
             "support",
-            "backuppc",
             "glpi",
             "xmppmaster",
             "admin",
@@ -48,10 +47,9 @@ def action(xmppobject, action, sessionid, data, message, ret, dataobj):
             "dyngroup",
             "msc",
             "pkgs",
-            "services",
             "guacamole",
             "imaging",
-            "pulse2",
+            "medulla_server",
         ]
 
     datasend = {
