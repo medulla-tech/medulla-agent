@@ -412,7 +412,7 @@ def deploypackage(data, message, xmppobject, sessionid):
 
         # Write advanced parameter for the deployment
         XmppMasterDatabase().addlogincommand(
-            nameuser, commandid, "", "", "", "", section, 0, 0, 0, 0, {}
+            nameuser, commandid, "", "", "", "", section, 0, 0, 0, {}
         )
 
         sessionid = name_random(5, "deploykiosk_")
