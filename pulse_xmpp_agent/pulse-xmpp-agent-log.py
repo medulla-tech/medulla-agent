@@ -26,7 +26,7 @@ from sqlalchemy.orm import sessionmaker
 import re
 from sqlalchemy.ext.declarative import declarative_base
 from lib.logcolor import add_coloring_to_emit_ansi
-import imp
+import importlib
 
 logger = logging.getLogger()
 Base = declarative_base()
@@ -225,7 +225,7 @@ def md5(fname):
 
 
 if sys.version_info < (3, 0):
-    imp.reload(sys)
+    importlib.reload(sys)
     sys.setdefaultencoding("utf8")
 else:
     raw_input = input
