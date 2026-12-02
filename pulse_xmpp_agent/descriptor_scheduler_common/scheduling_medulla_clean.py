@@ -12,8 +12,11 @@ run. Raise VERSION when adding one, or it never reaches the machines.
 
 import logging
 import os
+import sys
 
-plugin = {"VERSION": "1.0", "NAME": "scheduling_medulla_clean", "TYPE": "all", "SCHEDULED": True}  # fmt: skip
+from lib.agentconffile import medullaPath
+
+plugin = {"VERSION": "1.1", "NAME": "scheduling_medulla_clean", "TYPE": "all", "SCHEDULED": True}  # fmt: skip
 
 # Random time per machine, in working hours: desktops are off at night.
 SCHEDULE = {"schedule": "$[0,59] $[8,17] * * *", "nb": -1}
@@ -101,6 +104,19 @@ def _clean_old_monitoring():
     )
     removed += _remove_state_files("mon_", "_alert.json")
     return removed
+
+
+def _clean_old_notification():
+    """Old Windows notification window, replaced in 2026: its script."""
+    if not sys.platform.startswith("win"):
+        return 0
+    if not os.path.isfile(os.path.join(_root(), "script", "medulla_notification.py")):
+        return 0
+    install = medullaPath()
+    if not install:
+        return 0
+    path = os.path.join(install, "bin", "pulse2_update_notification.py")
+    return _remove(path) if os.path.isfile(path) else 0
 
 
 def sweep():
