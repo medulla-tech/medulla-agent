@@ -7,6 +7,7 @@ Mastering database handler
 """
 # SqlAlchemy
 from sqlalchemy import create_engine, func, and_, or_
+from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import DBAPIError
 import json
@@ -190,7 +191,7 @@ from actions where id = :action_id
 """
         binds = {"action_id": action_id}
         try:
-            query = session.execute(sql, binds).all()
+            query = session.execute(text(sql), binds).all()
         except Exception as e:
             logger.error(e)
             return {}
@@ -231,7 +232,7 @@ from actions where id = :action_id
                 "session_id": session_id,
             }
         try:
-            session.execute(sql, bindings)
+            session.execute(text(sql), bindings)
             session.commit()
             session.flush()
         except Exception as e:
@@ -250,7 +251,7 @@ from actions where id = :action_id
             servers.entity_id
          from actions join servers on servers.id = actions.server_id where actions.id =:action_id"""
         binds = {"action_id": action_id}
-        query = session.execute(sql, binds).all()
+        query = session.execute(text(sql), binds).all()
         if query == None:
             return
 
@@ -280,7 +281,7 @@ from actions where id = :action_id
         sql = """INSERT INTO masters (name, description, uuid, path, size) VALUES(:name, :description, :uuid, :path, :size)"""
         binds = {"name": master_name, "description": master_description, "uuid": master_uuid, "path": master_path, "size": master_size}
         try:
-            session.execute(sql, binds)
+            session.execute(text(sql), binds)
             session.commit()
             session.flush()
         except Exception as e:
@@ -292,7 +293,7 @@ from actions where id = :action_id
         master_id = 0
         sql = """SELECT id from masters where uuid = :uuid"""
         binds = {"uuid": master_uuid}
-        query = session.execute(sql, binds).all()
+        query = session.execute(text(sql), binds).all()
         if query == None:
              return
         for e in query:
@@ -303,7 +304,7 @@ from actions where id = :action_id
         binds = {"master_id": master_id, "entity_id": entity_id}
 
         try:
-            session.execute(sql, binds)
+            session.execute(text(sql), binds)
 
         except Exception as e:
             session.rollback()
@@ -319,7 +320,7 @@ from actions where id = :action_id
 
         sql = """SELECT count(id) from actionStatus where action_id = :action_id and uuid =:uuid"""
         binds = {"action_id": action_id, "uuid": uuid}
-        query = session.execute(sql, binds).scalar()
+        query = session.execute(text(sql), binds).scalar()
         logger.error(query)
         mode = "update"
         if query is None or query == 0:
@@ -333,7 +334,7 @@ from actions where id = :action_id
             sql = """INSERT INTO actionStatus (action_id, uuid, status) VALUES(:action_id, :uuid, :status)"""
 
         try:
-            session.execute(sql, binds)
+            session.execute(text(sql), binds)
 
         except Exception as e:
             session.rollback()
@@ -354,7 +355,7 @@ from actions where id = :action_id
             "payload":""
         }
 
-        query = session.execute(sql, binds).all()
+        query = session.execute(text(sql), binds).all()
 
         if query == None:
             return result
@@ -430,7 +431,7 @@ from actions where id = :action_id
 
         result = ""
 
-        query = session.execute(sql, binds).all()
+        query = session.execute(text(sql), binds).all()
 
         if query == None:
             return result
