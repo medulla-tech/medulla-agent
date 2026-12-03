@@ -10,7 +10,7 @@
 import logging
 import time
 import datetime
-import sqlalchemy.orm
+from lib.plugins.utils.sqlalchemy_session import create_session
 
 
 class CommandsOnHost(object):
@@ -241,7 +241,7 @@ class CommandsOnHost(object):
 
     def flush(self):
         """Handle SQL flushing"""
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         session.add(self)
         session.flush()
         session.close()
@@ -301,7 +301,7 @@ class CommandsOnHost(object):
 
 
 def startCommandOnHost(coh_id):
-    session = sqlalchemy.orm.create_session()
+    session = create_session()
     myCommandOnHost = session.query(CommandsOnHost).get(coh_id)
     session.close()
 
@@ -316,7 +316,7 @@ def startCommandOnHost(coh_id):
 
 
 def stopCommandOnHost(coh_id):
-    session = sqlalchemy.orm.create_session()
+    session = create_session()
     myCommandOnHost = session.query(CommandsOnHost).get(coh_id)
     session.close()
     myCommandOnHost.setStateStopped()
@@ -325,7 +325,7 @@ def stopCommandOnHost(coh_id):
 
 
 def togglePauseCommandOnHost(coh_id):
-    session = sqlalchemy.orm.create_session()
+    session = create_session()
     myCommandOnHost = session.query(CommandsOnHost).get(coh_id)
     session.close()
     myCommandOnHost.toggleStatePaused()
@@ -342,7 +342,7 @@ class CoHManager:
         @param coh_balances: list of tuples (id, balance)
         @type coh_balances: list
         """
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         for coh_id, balance in coh_balances:
             myCommandOnHost = session.query(CommandsOnHost).get(coh_id)
             if myCommandOnHost:
@@ -359,7 +359,7 @@ class CoHManager:
         @param ids: list of ids to update
         @type ids: list
         """
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         for id in ids:
             myCommandOnHost = session.query(CommandsOnHost).get(id)
             if myCommandOnHost:
@@ -386,7 +386,7 @@ class CoHManager:
         @param ids: list of ids to update
         @type ids: list
         """
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         for id in ids:
             myCommandOnHost = session.query(CommandsOnHost).get(id)
             if myCommandOnHost:
@@ -409,7 +409,7 @@ class CoHManager:
         @rtype: dict
         """
         cmd_groups = {}
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         for id in ids:
             coh = session.query(CommandsOnHost).get(id)
             if coh:

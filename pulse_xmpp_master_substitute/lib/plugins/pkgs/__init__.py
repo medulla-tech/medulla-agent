@@ -21,7 +21,8 @@ from sqlalchemy import (
     distinct,
 )
 from sqlalchemy import text
-from sqlalchemy.orm import create_session, registry
+from sqlalchemy.orm import registry
+from lib.plugins.utils.sqlalchemy_session import create_session
 from sqlalchemy.exc import NoSuchTableError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm import scoped_session

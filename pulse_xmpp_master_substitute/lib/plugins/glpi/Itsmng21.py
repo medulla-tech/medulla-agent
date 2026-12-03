@@ -35,14 +35,8 @@ from sqlalchemy import (
     inspect,
     text,
 )
-from sqlalchemy.orm import (
-    create_session,
-    registry,
-    relationship,
-    sessionmaker,
-    Query,
-    scoped_session,
-)
+from sqlalchemy.orm import registry, relationship, sessionmaker, Query, scoped_session
+from lib.plugins.utils.sqlalchemy_session import create_session
 from sqlalchemy.orm.exc import MultipleResultsFound, NoResultFound
 from sqlalchemy.exc import NoSuchTableError
 
