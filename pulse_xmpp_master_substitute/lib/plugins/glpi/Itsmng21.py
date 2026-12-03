@@ -33,6 +33,7 @@ from sqlalchemy import (
     func,
     distinct,
     inspect,
+    text,
 )
 from sqlalchemy.orm import (
     create_session,
@@ -74,6 +75,12 @@ class Singleton(object):
 
 
 class DatabaseHelper(Singleton):
+    def _first_value(self, sql):
+        """Return the first column of the first row of a raw SQL query."""
+        with self.engine_glpi.connect() as conn:
+            row = conn.execute(text(sql)).fetchone()
+            return list(row._mapping.values())[0]
+
     # Session decorator to create and close session automatically
     @classmethod
     def _sessionxmpp(self, func):
@@ -228,19 +235,9 @@ class Itsmng21(DatabaseHelper):
         )
 
         try:
-            self._glpi_version = list(
-                self.engine_glpi.execute("SELECT version FROM glpi_configs")
-                .fetchone()
-                .values()
-            )[0].replace(" ", "")
+            self._glpi_version = self._first_value("SELECT version FROM glpi_configs").replace(" ", "")
         except OperationalError:
-            self._glpi_version = list(
-                self.engine_glpi.execute(
-                    'SELECT value FROM glpi_configs WHERE name = "itsmversion"'
-                )
-                .fetchone()
-                .values()
-            )[0].replace(" ", "")
+            self._glpi_version = self._first_value('SELECT value FROM glpi_configs WHERE name = "itsmversion"').replace(" ", "")
 
         if Version(self._glpi_version) >= Version("2.1.0") and Version(self._glpi_version) <= Version("2.1.99"):
             logging.getLogger().debug("Itsm-ng version %s found !" % self._glpi_version)
@@ -920,7 +917,8 @@ class Itsmng21(DatabaseHelper):
         """
 
         sql = """select count(id) as count_machines from glpi_computers;"""
-        res = self.engine_glpi.execute(sql)
+        with self.engine_glpi.connect() as conn:
+            res = conn.execute(text(sql)).fetchall()
         for element in res:
             result = element[0]
         return result
@@ -5919,7 +5917,8 @@ left JOIN
   glpi_operatingsystemversions
 ON
   operatingsystemversions_id = glpi_operatingsystemversions.id;"""
-        res = self.engine_glpi.execute(sql)
+        with self.engine_glpi.connect() as conn:
+            res = conn.execute(text(sql)).fetchall()
         result = [{"os": os, "version": version} for os, version in res]
 
         def _add_element(element, list):
