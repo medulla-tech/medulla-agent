@@ -528,7 +528,7 @@ class MscDatabase(DatabaseHelper):
         Force type of command cmd_id, usually used for reschedule
         convergence commands
         """
-        cmd = session.query(Commands).get(cmd_id)
+        cmd = session.get(Commands, cmd_id)
         if cmd:
             self.logger.debug("Force command %s to type %s" % (cmd_id, type))
             cmd.type = type
@@ -544,7 +544,7 @@ class MscDatabase(DatabaseHelper):
         Set command as ready, usually used for reschedule
         convergence commands
         """
-        cmd = session.query(Commands).get(cmd_id)
+        cmd = session.get(Commands, cmd_id)
         if cmd:
             self.logger.debug("Set command %s as ready" % (cmd_id))
             cmd.ready = 1
@@ -564,7 +564,7 @@ class MscDatabase(DatabaseHelper):
         session = create_session()
         session.begin()
         try:
-            bundle = session.query(Bundle).get(bundle_id)
+            bundle = session.get(Bundle, bundle_id)
             if not bundle:
                 self.logger.warning("Unable to find bundle (id=%s)" % bundle_id)
                 return False
@@ -1499,7 +1499,7 @@ class MscDatabase(DatabaseHelper):
         @type end_date: str
         """
         session = create_session()
-        cmd = session.query(Commands).get(cmd_id)
+        cmd = session.get(Commands, cmd_id)
         if cmd:
             cmd.start_date = start_date
             cmd.end_date = end_date
@@ -2660,7 +2660,7 @@ class MscDatabase(DatabaseHelper):
 
     def getCommandsOnHost(self, ctx, coh_id):
         session = create_session()
-        coh = session.query(CommandsOnHost).get(coh_id)
+        coh = session.get(CommandsOnHost, coh_id)
         if coh is None:
             self.logger.warning(
                 "User %s try to access an coh that don't exists '%s'"
