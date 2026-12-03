@@ -8233,7 +8233,7 @@ class XmppMasterDatabase(DatabaseHelper):
             session.flush()
             return self.__updatemachine(new_Update_machine)
         except IntegrityError as e:
-            reason = e.message
+            reason = str(e)
             if "Duplicate entry" in reason:
                 self.logger.info("%s already in table." % e.params[0])
                 return self.update_update_machine(
@@ -8276,7 +8276,7 @@ class XmppMasterDatabase(DatabaseHelper):
 
         result = [x for x in borne][0]
         minid = result[0]
-        maxid = result[0]
+        maxid = result[1]
         if minid is not None:
             sql = """ SELECT
                         jid, ars
