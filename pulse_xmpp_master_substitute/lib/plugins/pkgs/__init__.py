@@ -128,7 +128,7 @@ class PkgsDatabase(DatabaseHelper):
                 return False
 
             self.initMappers()
-            self.metadata.create_all()
+            self.metadata.create_all(self.engine_pkgsmmaster_base)
             # FIXME: should be removed
             self.session = create_session(bind=self.engine_pkgsmmaster_base)
             if self.session is not None:

@@ -252,7 +252,7 @@ class Glpi110(DatabaseHelper):
         self.metadata = MetaData(self.engine_glpi)
         self.initMappers()
         self.logger.info("Glpi is in version %s" % (self.glpi_version))
-        self.metadata.create_all()
+        self.metadata.create_all(self.engine_glpi)
         logging.getLogger().debug(
             "Trying to detect if GLPI version is higher than 11.0"
         )
