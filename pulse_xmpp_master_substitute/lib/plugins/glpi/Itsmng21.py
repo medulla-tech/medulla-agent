@@ -36,7 +36,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import registry, relationship, sessionmaker, Query, scoped_session
-from lib.plugins.utils.sqlalchemy_session import create_session
+from lib.plugins.utils.sqlalchemy_session import bind_metadata, create_session
 from sqlalchemy.orm.exc import MultipleResultsFound, NoResultFound
 from sqlalchemy.exc import NoSuchTableError
 
@@ -240,7 +240,8 @@ class Itsmng21(DatabaseHelper):
         else:
             logging.getLogger().debug("Itsm-ng higher than version 2.1 was not detected")
         self.Session = sessionmaker(bind=self.engine_glpi)
-        self.metadata = MetaData(self.engine_glpi)
+        self.metadata = MetaData()
+        bind_metadata(self.metadata, self.engine_glpi)
         self.initMappers()
         self.logger.info("Itsm-ng is in version %s" % (self.glpi_version))
         self.metadata.create_all(self.engine_glpi)

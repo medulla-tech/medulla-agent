@@ -22,7 +22,7 @@ from sqlalchemy import (
 )
 from sqlalchemy import text
 from sqlalchemy.orm import registry
-from lib.plugins.utils.sqlalchemy_session import create_session
+from lib.plugins.utils.sqlalchemy_session import bind_metadata, create_session
 from sqlalchemy.exc import NoSuchTableError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm import scoped_session
@@ -126,7 +126,9 @@ class PkgsDatabase(DatabaseHelper):
                 pool_timeout=self.config.pkgs_dbpooltimeout,
             )
 
-            self.metadata = MetaData(self.engine_pkgsmmaster_base)
+            self.metadata = MetaData()
+
+            bind_metadata(self.metadata, self.engine_pkgsmmaster_base)
             if not self.initTables():
                 return False
 

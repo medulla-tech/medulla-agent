@@ -33,7 +33,7 @@ from sqlalchemy import (
 )
 from sqlalchemy import text
 from sqlalchemy.orm import registry, relationship
-from lib.plugins.utils.sqlalchemy_session import create_session
+from lib.plugins.utils.sqlalchemy_session import bind_metadata, create_session
 from sqlalchemy.exc import NoSuchTableError, TimeoutError
 from sqlalchemy.orm.exc import NoResultFound
 from sqlalchemy.orm import sessionmaker
@@ -264,7 +264,9 @@ class MscDatabase(DatabaseHelper):
                 pool_timeout=self.config.msc_dbpooltimeout,
             )
 
-            self.metadata = MetaData(self.engine_mscmmaster_base)
+            self.metadata = MetaData()
+
+            bind_metadata(self.metadata, self.engine_mscmmaster_base)
             if not self.initTables():
                 return False
 

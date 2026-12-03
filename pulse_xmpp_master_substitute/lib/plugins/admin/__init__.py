@@ -27,6 +27,7 @@ import functools
 from lib.configuration import confParameter
 
 import traceback
+from lib.plugins.utils.sqlalchemy_session import bind_metadata
 
 logger = logging.getLogger()
 
@@ -109,7 +110,9 @@ class AdminDatabase(DatabaseHelper):
                 echo=self.config.admin_dbechoquery,
             )
 
-            self.metadata = MetaData(self.engine_admin_base)
+            self.metadata = MetaData()
+
+            bind_metadata(self.metadata, self.engine_admin_base)
             self.Sessionadmin = sessionmaker(bind=self.engine_admin_base)
 
             self.is_activated = True

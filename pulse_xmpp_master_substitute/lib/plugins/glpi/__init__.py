@@ -35,6 +35,7 @@ from lib.configuration import confParameter
 from lib.plugins.glpi.Glpi100 import Glpi100
 from lib.plugins.glpi.Glpi110 import Glpi110
 from lib.plugins.glpi.Itsmng21 import Itsmng21
+from lib.plugins.utils.sqlalchemy_session import bind_metadata
 
 
 class Glpi:
@@ -105,7 +106,8 @@ class Glpi:
                     )
 
             self.Session = sessionmaker(bind=self.engine_glpi)
-            self.metadata = MetaData(self.engine_glpi)
+            self.metadata = MetaData()
+            bind_metadata(self.metadata, self.engine_glpi)
 
             # Instanciation de la bonne version de GLPI
             versions_map = {
