@@ -148,47 +148,47 @@ class PkgsDatabase(DatabaseHelper):
         """
         try:
             # packages
-            self.package = Table("packages", self.metadata, autoload=True)
+            self.package = Table("packages", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
 
             # extensions
-            self.extensions = Table("extensions", self.metadata, autoload=True)
+            self.extensions = Table("extensions", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
 
             # Dependencies
-            self.dependencies = Table("dependencies", self.metadata, autoload=True)
+            self.dependencies = Table("dependencies", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
 
             # Syncthingsync
-            self.syncthingsync = Table("syncthingsync", self.metadata, autoload=True)
+            self.syncthingsync = Table("syncthingsync", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
             # package_pending_exclusions
             self.package_pending_exclusions = Table(
-                "package_pending_exclusions", self.metadata, autoload=True
+                "package_pending_exclusions", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_shares_ars_web
             self.pkgs_shares_ars_web = Table(
-                "pkgs_shares_ars_web", self.metadata, autoload=True
+                "pkgs_shares_ars_web", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_shares_ars
             self.pkgs_shares_ars = Table(
-                "pkgs_shares_ars", self.metadata, autoload=True
+                "pkgs_shares_ars", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_shares
-            self.pkgs_shares = Table("pkgs_shares", self.metadata, autoload=True)
+            self.pkgs_shares = Table("pkgs_shares", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
 
             # pkgs_rules_algos
             self.pkgs_rules_algos = Table(
-                "pkgs_rules_algos", self.metadata, autoload=True
+                "pkgs_rules_algos", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_rules_global
             self.pkgs_rules_global = Table(
-                "pkgs_rules_global", self.metadata, autoload=True
+                "pkgs_rules_global", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_rules_local
             self.pkgs_rules_local = Table(
-                "pkgs_rules_local", self.metadata, autoload=True
+                "pkgs_rules_local", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
         except NoSuchTableError as e:
             self.logger.error(

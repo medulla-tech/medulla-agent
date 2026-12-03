@@ -150,7 +150,7 @@ class AdminDatabase(DatabaseHelper):
             self.upd_rules = self.base.classes.upd_rules
             self.upd_list_pakage = self.base.classes.upd_list_pakage
 
-            self.version = Table("version", self.metadata, autoload=True)
+            self.version = Table("version", self.metadata, autoload_with=self.engine_admin_base)
 
             return True
         except Exception:
