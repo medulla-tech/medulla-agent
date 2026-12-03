@@ -161,50 +161,44 @@ class AdminDatabase(DatabaseHelper):
 
     @DatabaseHelper._sessionm
     def get_upd_list(self, session):
-        resultproxy = session.query(self.upd_list).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_list.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_method(self, session):
-        resultproxy = session.query(self.upd_method).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_method.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_msg_send(self, session):
-        resultproxy = session.query(self.upd_msg_send).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_msg_send.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_package(self, session):
-        resultproxy = session.query(self.upd_package).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_package.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_rules(self, session):
-        resultproxy = session.query(self.upd_rules).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_rules.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_list_pakage(self, session):
-        resultproxy = session.query(self.upd_list_pakage).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_list_pakage.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
