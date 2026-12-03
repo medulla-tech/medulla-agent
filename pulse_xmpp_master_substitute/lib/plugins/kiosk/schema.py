@@ -4,7 +4,7 @@
 
 from sqlalchemy import Column, String, Integer, DateTime, Text, Enum
 from sqlalchemy.dialects.mysql import INTEGER, TINYINT
-from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
 

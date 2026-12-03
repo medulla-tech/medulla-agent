@@ -25,7 +25,7 @@ import copy
 import traceback
 from sqlalchemy.orm import sessionmaker
 import re
-from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import declarative_base
 from lib.logcolor import add_coloring_to_emit_ansi
 import importlib
 
