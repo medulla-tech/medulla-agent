@@ -132,7 +132,6 @@ class DiskMasteringDatabase(DatabaseHelper):
                 pool_recycle=self.config.diskmastering_dbpoolrecycle,
                 pool_size=self.config.diskmastering_dbpoolsize,
                 pool_timeout=self.config.diskmastering_dbpooltimeout,
-                convert_unicode=True,
             )
             self.sessionmastering = sessionmaker(bind=self.engine_mastering_base)
 

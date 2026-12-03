@@ -141,7 +141,6 @@ class KioskDatabase(Singleton):
                 pool_recycle=self.config.kiosk_dbpoolrecycle,
                 pool_size=self.config.kiosk_dbpoolsize,
                 pool_timeout=self.config.kiosk_dbpooltimeout,
-                convert_unicode=True,
             )
             self.Sessionkiosk = sessionmaker(bind=self.engine_kiosk_base)
 

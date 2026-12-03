@@ -107,7 +107,6 @@ class AdminDatabase(DatabaseHelper):
                 pool_recycle=self.poolsize,
                 pool_size=self.poolsize,
                 echo=self.config.admin_dbechoquery,
-                convert_unicode=True,
             )
 
             self.metadata = MetaData(self.engine_admin_base)

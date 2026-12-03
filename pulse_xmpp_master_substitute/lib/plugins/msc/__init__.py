@@ -258,7 +258,6 @@ class MscDatabase(DatabaseHelper):
                 pool_recycle=self.config.msc_dbpoolrecycle,
                 pool_size=self.config.msc_dbpoolsize,
                 pool_timeout=self.config.msc_dbpooltimeout,
-                convert_unicode=True,
             )
 
             self.metadata = MetaData(self.engine_mscmmaster_base)

@@ -303,7 +303,6 @@ class XmppMasterDatabase(DatabaseHelper):
                 pool_recycle=self.poolrecycle,
                 pool_size=self.poolsize,
                 echo=echodata,
-                convert_unicode=True,
             )
             self.Sessionxmpp = sessionmaker(bind=self.engine_xmppmmaster_base)
 

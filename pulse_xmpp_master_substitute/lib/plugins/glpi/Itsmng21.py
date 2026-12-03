@@ -225,7 +225,6 @@ class Itsmng21(DatabaseHelper):
             ),
             pool_recycle=self.config.dbpoolrecycle,
             pool_size=self.config.dbpoolsize,
-            convert_unicode=True,
         )
 
         try:

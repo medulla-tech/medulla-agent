@@ -120,7 +120,6 @@ class PkgsDatabase(DatabaseHelper):
                 pool_recycle=self.config.pkgs_dbpoolrecycle,
                 pool_size=self.config.pkgs_dbpoolsize,
                 pool_timeout=self.config.pkgs_dbpooltimeout,
-                convert_unicode=True,
             )
 
             self.metadata = MetaData(self.engine_pkgsmmaster_base)

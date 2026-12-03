@@ -86,7 +86,6 @@ class Glpi:
                 pool_recycle=self.config.glpi_dbpoolrecycle,
                 pool_size=self.config.glpi_dbpoolsize,
                 pool_timeout=self.config.xmpp_dbpooltimeout,
-                convert_unicode=True,
             )
 
             try:
