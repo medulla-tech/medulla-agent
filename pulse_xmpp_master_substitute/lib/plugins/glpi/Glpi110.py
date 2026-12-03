@@ -5995,7 +5995,7 @@ AND
             criterion,
         )
 
-        res = session.execute(sql)
+        res = session.execute(text(sql))
         result = [{"id": a, "hostname": b} for a, b in res]
         return result
 
@@ -6005,7 +6005,7 @@ AND
         if plugin_name != "":
             where_clause = "where directory = '%s'" % plugin_name
         query = session.execute(
-            """select id, directory, name, state from glpi_plugins %s""" % where_clause
+            text("""select id, directory, name, state from glpi_plugins %s""" % where_clause)
         )
 
         result = {}
@@ -6074,7 +6074,7 @@ where concat("UUID", c.id) = "%s"
 %s
 """%(machine_uuid, filter_software, filter_version, filter_manufacturer)
 
-        res = session.execute(sql)
+        res = session.execute(text(sql))
         if res == None:
             return []
 

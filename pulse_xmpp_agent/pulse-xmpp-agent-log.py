@@ -15,6 +15,7 @@ import json
 import hashlib
 import datetime
 from sqlalchemy import create_engine
+from sqlalchemy import text
 from sqlalchemy import Column, String, Integer, DateTime, Text
 from optparse import OptionParser
 from lib.utils import StreamToLogger
@@ -294,7 +295,7 @@ class MUCBot(slixmpp.ClientXMPP):
                 status,
                 sessionid,
             )
-            session.execute(sql)
+            session.execute(text(sql))
             session.commit()
             session.flush()
         except Exception as e:

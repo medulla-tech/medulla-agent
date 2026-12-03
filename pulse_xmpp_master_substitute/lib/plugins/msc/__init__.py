@@ -31,6 +31,7 @@ from sqlalchemy import (
     not_,
     distinct,
 )
+from sqlalchemy import text
 from sqlalchemy.orm import create_session, mapper, relationship
 from sqlalchemy.exc import NoSuchTableError, TimeoutError
 from sqlalchemy.orm.exc import NoResultFound
@@ -742,7 +743,7 @@ class MscDatabase(DatabaseHelper):
                 ;"""
             % command_id
         )
-        resultsql = self.session.execute(sqlselect)
+        resultsql = self.session.execute(text(sqlselect))
         for x in resultsql:
             result["host"] = x.host
             result["target_name"] = x.target_name
@@ -1072,7 +1073,7 @@ class MscDatabase(DatabaseHelper):
                 )
                 # self.logger.debug(sqlselect)
 
-                selectedMachines = session.execute(sqlselect)
+                selectedMachines = session.execute(text(sqlselect))
                 nb_machine_select_for_deploy_cycle = selectedMachines.rowcount
 
                 if nb_machine_select_for_deploy_cycle == 0:
@@ -1196,7 +1197,7 @@ class MscDatabase(DatabaseHelper):
                                     WHERE `commands_on_host`.`id` in(%s); """ % (
                             list_uuid_machine
                         )
-                        ret = session.execute(sql)
+                        ret = session.execute(text(sql))
                         sql = """
                                 UPDATE `msc`.`phase`
                                     SET
@@ -1205,7 +1206,7 @@ class MscDatabase(DatabaseHelper):
                         """ % (
                             list_uuid_machine
                         )
-                        ret = session.execute(sql)
+                        ret = session.execute(text(sql))
                         session.commit()
                         session.flush()
                     except Exception:

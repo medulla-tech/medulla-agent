@@ -20,6 +20,7 @@ from sqlalchemy import (
     desc,
     distinct,
 )
+from sqlalchemy import text
 from sqlalchemy.orm import create_session, mapper
 from sqlalchemy.exc import NoSuchTableError
 from sqlalchemy.orm import sessionmaker
@@ -551,7 +552,7 @@ class PkgsDatabase(DatabaseHelper):
                 uuidpackage,
                 userJID,
             )
-            session.execute(sql)
+            session.execute(text(sql))
             session.commit()
             session.flush()
 
@@ -595,7 +596,7 @@ class PkgsDatabase(DatabaseHelper):
                 `syncthingsync`.`date` < DATE_SUB(NOW(), INTERVAL %d SECOND);"""
             % timeseconde
         )
-        session.execute(sql)
+        session.execute(text(sql))
         session.commit()
         session.flush()
 
@@ -815,7 +816,7 @@ class PkgsDatabase(DatabaseHelper):
                 FROM
                     pkgs.pkgs_rules_algos
                 ORDER BY level;"""
-        result = session.execute(sql)
+        result = session.execute(text(sql))
         session.commit()
         session.flush()
         return [x for x in result]
@@ -864,7 +865,7 @@ class PkgsDatabase(DatabaseHelper):
             whereclause,
             typeclause,
         )
-        result = session.execute(sql)
+        result = session.execute(text(sql))
         session.commit()
         session.flush()
         ret = []
@@ -929,7 +930,7 @@ class PkgsDatabase(DatabaseHelper):
                 share_id
             )
 
-        result = session.execute(sql)
+        result = session.execute(text(sql))
         session.commit()
         session.flush()
         return [x for x in result][0][0]
@@ -961,7 +962,7 @@ class PkgsDatabase(DatabaseHelper):
                 WHERE
                      pkgs.pkgs_shares.enabled = 1;"""
         logging.getLogger().debug(str(sql))
-        result = session.execute(sql)
+        result = session.execute(text(sql))
         session.commit()
         session.flush()
         ret = []
