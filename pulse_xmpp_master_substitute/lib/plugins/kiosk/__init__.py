@@ -146,7 +146,7 @@ class KioskDatabase(Singleton):
             self.Sessionkiosk = sessionmaker(bind=self.engine_kiosk_base)
 
             Base = automap_base()
-            Base.prepare(self.engine_kiosk_base, reflect=True)
+            Base.prepare(autoload_with=self.engine_kiosk_base)
 
             # Only federated tables (beginning by local_) are automatically mapped
             # If needed, excludes tables from this list

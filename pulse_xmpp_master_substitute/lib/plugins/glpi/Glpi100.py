@@ -276,7 +276,7 @@ class Glpi100(DatabaseHelper):
         """
 
         Base = automap_base()
-        Base.prepare(self.engine_glpi, reflect=True)
+        Base.prepare(autoload_with=self.engine_glpi)
 
         # Only federated tables (beginning by local_) are automatically mapped
         # If needed, excludes tables from this list

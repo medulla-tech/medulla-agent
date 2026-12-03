@@ -204,7 +204,7 @@ class PkgsDatabase(DatabaseHelper):
         """
 
         Base = automap_base()
-        Base.prepare(self.engine_pkgsmmaster_base, reflect=True)
+        Base.prepare(autoload_with=self.engine_pkgsmmaster_base)
 
         # Only federated tables (beginning by local_) are automatically mapped
         # If needed, excludes tables from this list

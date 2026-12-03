@@ -308,7 +308,7 @@ class XmppMasterDatabase(DatabaseHelper):
             self.Sessionxmpp = sessionmaker(bind=self.engine_xmppmmaster_base)
 
             Base = automap_base()
-            Base.prepare(self.engine_xmppmmaster_base, reflect=True)
+            Base.prepare(autoload_with=self.engine_xmppmmaster_base)
 
             # Only federated tables (beginning by local_) are automatically mapped
             # If needed, excludes tables from this list

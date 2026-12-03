@@ -137,7 +137,7 @@ class DiskMasteringDatabase(DatabaseHelper):
             self.sessionmastering = sessionmaker(bind=self.engine_mastering_base)
 
             Base = automap_base()
-            Base.prepare(self.engine_mastering_base, reflect=True)
+            Base.prepare(autoload_with=self.engine_mastering_base)
 
             # Only federated tables (beginning by local_) are automatically mapped
             # If needed, excludes tables from this list

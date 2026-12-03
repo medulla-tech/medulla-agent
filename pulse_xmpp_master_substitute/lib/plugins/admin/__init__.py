@@ -128,7 +128,7 @@ class AdminDatabase(DatabaseHelper):
             return False
 
     def map(self):
-        self.base.prepare(self.engine_admin_base, reflect=True)
+        self.base.prepare(autoload_with=self.engine_admin_base)
 
         # Federated tables
         # If needed, excludes tables from this list

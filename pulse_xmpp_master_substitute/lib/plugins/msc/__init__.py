@@ -332,7 +332,7 @@ class MscDatabase(DatabaseHelper):
         """
 
         Base = automap_base()
-        Base.prepare(self.engine_mscmmaster_base, reflect=True)
+        Base.prepare(autoload_with=self.engine_mscmmaster_base)
         # Only federated tables (beginning by local_) are automatically mapped
         # If needed, excludes tables from this list
         exclude_table = []
