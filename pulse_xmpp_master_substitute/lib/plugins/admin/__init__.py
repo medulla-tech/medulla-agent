@@ -20,7 +20,7 @@ from sqlalchemy import (
     ForeignKey,
     text,
 )
-from sqlalchemy.orm import sessionmaker, Query, scoped_session, mapper
+from sqlalchemy.orm import sessionmaker, Query, scoped_session
 from sqlalchemy.ext.automap import automap_base
 import functools
 
