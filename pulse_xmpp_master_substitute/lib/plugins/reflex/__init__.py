@@ -199,6 +199,28 @@ def _rows(result):
     return [dict((k, _serialise(v)) for k, v in zip(keys, row)) for row in result]
 
 
+class _Written(object):
+    def __init__(self, result):
+        self.rowcount = result.rowcount
+        try:
+            self.lastrowid = result.lastrowid
+        except Exception:
+            self.lastrowid = None
+
+
+def _run(engine, statement, params=None):
+    """Replacement for engine.execute(), removed in SQLAlchemy 2.0.
+
+    Runs in its own committed transaction, as engine.execute() did for writes;
+    rows are buffered so the result outlives the connection.
+    """
+    with engine.begin() as connection:
+        result = connection.execute(statement, params or {})
+        if result.returns_rows:
+            return result.freeze()()
+        return _Written(result)
+
+
 def _placeholders(prefix, values):
     names = []
     params = {}
@@ -1074,7 +1096,7 @@ class ReflexBackend(object):
 
     def execute(self, sql, params=None):
         """Run a statement on the engine opened by the shared layer."""
-        return self.engine.execute(text(sql), params or {})
+        return _run(self.engine, text(sql), params)
 
     def select(self, sql, params=None):
         return _rows(self.execute(sql, params))
@@ -2289,7 +2311,7 @@ class ReflexBackend(object):
         if jiduser not in self._target_machines:
             row = {}
             try:
-                rows = _rows(_xmpp_engine().execute(text(
+                rows = _rows(_run(_xmpp_engine(), text(
                     "SELECT m.uuid_inventorymachine, e.glpi_id AS entity_id "
                     "  FROM xmppmaster.machines m "
                     "  LEFT JOIN xmppmaster.glpi_entity e "
@@ -3118,7 +3140,7 @@ def machine_from_jid(jid):
     if not jiduser:
         return {}
     try:
-        rows = _rows(_xmpp_engine().execute(text(
+        rows = _rows(_run(_xmpp_engine(), text(
             "SELECT m.id, m.jid, m.hostname, m.platform, "
             "       m.uuid_inventorymachine, e.glpi_id AS entity_id "
             "  FROM xmppmaster.machines m "
@@ -3153,7 +3175,7 @@ def _active_machine_sql(last_row_only=False):
 def active_machines():
     """Machines an agent is expected to run on, [] when they cannot be read."""
     try:
-        return _rows(_xmpp_engine().execute(text(_active_machine_sql()), {}))
+        return _rows(_run(_xmpp_engine(), text(_active_machine_sql()), {}))
     except Exception as error:
         logger.error("reflex: the machine list could not be read: %s" % error)
         return []
@@ -3169,7 +3191,7 @@ def machine_group_ids(uuid_inventorymachine):
     if not uuid:
         return []
     try:
-        rows = _rows(_xmpp_engine().execute(text(
+        rows = _rows(_run(_xmpp_engine(), text(
             "SELECT DISTINCT r.FK_groups AS group_id "
             "  FROM dyngroup.Results r "
             "  JOIN dyngroup.Machines dm ON dm.id = r.FK_machines "
@@ -3196,7 +3218,7 @@ def machines_in_groups(group_ids):
         return set()
     fragment, params = _placeholders("grp", ids)
     try:
-        rows = _rows(_xmpp_engine().execute(text(
+        rows = _rows(_run(_xmpp_engine(), text(
             "SELECT DISTINCT " + XM_JIDUSER_SQL.format(xm="m") + " AS jiduser "
             "  FROM dyngroup.Results r "
             "  JOIN dyngroup.Machines dm ON dm.id = r.FK_machines "
@@ -3232,7 +3254,7 @@ def machines_in_entities(entity_ids):
         return set()
     fragment, params = _placeholders("ent", ids)
     try:
-        rows = _rows(_xmpp_engine().execute(text(
+        rows = _rows(_run(_xmpp_engine(), text(
             "SELECT DISTINCT " + XM_JIDUSER_SQL.format(xm="m") + " AS jiduser "
             "  FROM xmppmaster.machines m "
             "  JOIN xmppmaster.glpi_entity e ON e.id = m.glpi_entity_id "
@@ -3399,13 +3421,13 @@ def active_machines_among(jidusers=None):
     """
     try:
         if jidusers is None:
-            return _rows(_xmpp_engine().execute(text(
+            return _rows(_run(_xmpp_engine(), text(
                 _active_machine_sql() + " ORDER BY m.id")))
         names = sorted(set(_jiduser(value) for value in jidusers) - {""})
         machines = []
         for batch in _in_batches(names):
             fragment, params = _placeholders("mid", batch)
-            machines.extend(_rows(_xmpp_engine().execute(text(
+            machines.extend(_rows(_run(_xmpp_engine(), text(
                 _active_machine_sql(last_row_only=True)
                 + " AND xa.jiduser IN (" + fragment + ")"
                 " ORDER BY m.id"), params)))
