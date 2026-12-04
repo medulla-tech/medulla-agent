@@ -32,15 +32,10 @@ from sqlalchemy import (
     distinct,
     inspect,
     literal,
+    text,
 )
-from sqlalchemy.orm import (
-    create_session,
-    mapper,
-    relationship,
-    sessionmaker,
-    Query,
-    scoped_session,
-)
+from sqlalchemy.orm import registry, relationship, sessionmaker, Query, scoped_session
+from lib.plugins.utils.sqlalchemy_session import bind_metadata, create_session
 from sqlalchemy.orm.exc import MultipleResultsFound, NoResultFound
 from sqlalchemy.exc import NoSuchTableError
 
@@ -60,9 +55,11 @@ from sqlalchemy.ext.automap import automap_base
 from lib.plugins.utils.database_utils import fromUUID, toUUID, setUUID
 
 from lib.plugins.utils.database_utils import DbTOA  # pyflakes.ignore
-from distutils.version import LooseVersion
+from packaging.version import Version
 from lib.configuration import confParameter
 from lib.plugins.xmpp import XmppMasterDatabase
+
+mapper_registry = registry()
 
 
 class Singleton(object):
@@ -73,6 +70,12 @@ class Singleton(object):
 
 
 class DatabaseHelper(Singleton):
+    def _first_value(self, sql):
+        """Return the first column of the first row of a raw SQL query."""
+        with self.engine_glpi.connect() as conn:
+            row = conn.execute(text(sql)).fetchone()
+            return list(row._mapping.values())[0]
+
     # Session decorator to create and close session automatically
     @classmethod
     def _sessionxmpp(self, func):
@@ -224,35 +227,25 @@ class Glpi110(DatabaseHelper):
             ),
             pool_recycle=self.config.dbpoolrecycle,
             pool_size=self.config.dbpoolsize,
-            convert_unicode=True,
         )
 
         try:
-            self._glpi_version = list(
-                self.engine_glpi.execute("SELECT version FROM glpi_configs")
-                .fetchone()
-                .values()
-            )[0].replace(" ", "")
+            self._glpi_version = self._first_value("SELECT version FROM glpi_configs").replace(" ", "")
         except OperationalError:
-            self._glpi_version = list(
-                self.engine_glpi.execute(
-                    'SELECT value FROM glpi_configs WHERE name = "version"'
-                )
-                .fetchone()
-                .values()
-            )[0].replace(" ", "")
+            self._glpi_version = self._first_value('SELECT value FROM glpi_configs WHERE name = "version"').replace(" ", "")
 
-        if LooseVersion(self._glpi_version) >= LooseVersion("11.0") and LooseVersion(
+        if Version(self._glpi_version) >= Version("11.0") and Version(
             self._glpi_version
-        ) <= LooseVersion("11.0.99"):
+        ) <= Version("11.0.99"):
             logging.getLogger().debug("GLPI version %s found !" % self._glpi_version)
         else:
             logging.getLogger().debug("GLPI higher than version 11.0 was not detected")
         self.Session = sessionmaker(bind=self.engine_glpi)
-        self.metadata = MetaData(self.engine_glpi)
+        self.metadata = MetaData()
+        bind_metadata(self.metadata, self.engine_glpi)
         self.initMappers()
         self.logger.info("Glpi is in version %s" % (self.glpi_version))
-        self.metadata.create_all()
+        self.metadata.create_all(self.engine_glpi)
         logging.getLogger().debug(
             "Trying to detect if GLPI version is higher than 11.0"
         )
@@ -275,7 +268,7 @@ class Glpi110(DatabaseHelper):
         """
 
         Base = automap_base()
-        Base.prepare(self.engine_glpi, reflect=True)
+        Base.prepare(autoload_with=self.engine_glpi)
 
         # Only federated tables (beginning by local_) are automatically mapped
         # If needed, excludes tables from this list
@@ -300,10 +293,10 @@ class Glpi110(DatabaseHelper):
             "glpi_computermodels",
             "glpi_networks",
         ):
-            setattr(self, i, Table(i, self.metadata, autoload=True))
+            setattr(self, i, Table(i, self.metadata, autoload_with=self.engine_glpi))
             j = self.getTableName(i)
             exec("class %s(DbTOA): pass" % j)
-            mapper(eval(j), getattr(self, i))
+            mapper_registry.map_imperatively(eval(j), getattr(self, i))
             self.klass[i] = eval(j)
 
         # declare all the glpi_device* and glpi_computer_device*
@@ -326,10 +319,10 @@ class Glpi110(DatabaseHelper):
             "devicesoundcards",
         )
         for i in self.devices:
-            setattr(self, i, Table("glpi_%s" % i, self.metadata, autoload=True))
+            setattr(self, i, Table("glpi_%s" % i, self.metadata, autoload_with=self.engine_glpi))
             j = self.getTableName(i)
             exec("class %s(DbTOA): pass" % j)
-            mapper(eval(j), getattr(self, i))
+            mapper_registry.map_imperatively(eval(j), getattr(self, i))
             self.klass[i] = eval(j)
 
             setattr(
@@ -340,44 +333,44 @@ class Glpi110(DatabaseHelper):
                     self.metadata,
                     Column("items_id", Integer, ForeignKey("glpi_computers_pulse.id")),
                     Column("%s_id" % i, Integer, ForeignKey("glpi_%s.id" % i)),
-                    autoload=True,
+                    autoload_with=self.engine_glpi,
                 ),
             )
             j = self.getTableName("computers_%s" % i)
             exec("class %s(DbTOA): pass" % j)
-            mapper(eval(j), getattr(self, "computers_%s" % i))
+            mapper_registry.map_imperatively(eval(j), getattr(self, "computers_%s" % i))
             self.klass["computers_%s" % i] = eval(j)
 
         # entity
-        self.entities = Table("glpi_entities", self.metadata, autoload=True)
-        mapper(Entities, self.entities)
+        self.entities = Table("glpi_entities", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Entities, self.entities)
 
         # rules
-        self.rules = Table("glpi_rules", self.metadata, autoload=True)
-        mapper(Rule, self.rules)
+        self.rules = Table("glpi_rules", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Rule, self.rules)
 
-        self.rule_criterias = Table("glpi_rulecriterias", self.metadata, autoload=True)
-        mapper(RuleCriterion, self.rule_criterias)
+        self.rule_criterias = Table("glpi_rulecriterias", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(RuleCriterion, self.rule_criterias)
 
-        self.rule_actions = Table("glpi_ruleactions", self.metadata, autoload=True)
-        mapper(RuleAction, self.rule_actions)
+        self.rule_actions = Table("glpi_ruleactions", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(RuleAction, self.rule_actions)
 
         # location
-        self.locations = Table("glpi_locations", self.metadata, autoload=True)
-        mapper(Locations, self.locations)
+        self.locations = Table("glpi_locations", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Locations, self.locations)
 
         # logs
         self.logs = Table(
             "glpi_logs",
             self.metadata,
             Column("items_id", Integer, ForeignKey("glpi_computers_pulse.id")),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(Logs, self.logs)
+        mapper_registry.map_imperatively(Logs, self.logs)
 
         # processor
-        self.processor = Table("glpi_deviceprocessors", self.metadata, autoload=True)
-        mapper(Processor, self.processor)
+        self.processor = Table("glpi_deviceprocessors", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Processor, self.processor)
 
         self.computerProcessor = Table(
             "glpi_items_deviceprocessors",
@@ -386,9 +379,9 @@ class Glpi110(DatabaseHelper):
             Column(
                 "deviceprocessors_id", Integer, ForeignKey("glpi_deviceprocessors.id")
             ),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(ComputerProcessor, self.computerProcessor)
+        mapper_registry.map_imperatively(ComputerProcessor, self.computerProcessor)
 
         # memory
         self.memory = Table(
@@ -397,42 +390,42 @@ class Glpi110(DatabaseHelper):
             Column(
                 "devicememorytypes_id", Integer, ForeignKey("glpi_devicememorytypes.id")
             ),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(Memory, self.memory)
+        mapper_registry.map_imperatively(Memory, self.memory)
 
-        self.memoryType = Table("glpi_devicememorytypes", self.metadata, autoload=True)
-        mapper(MemoryType, self.memoryType)
+        self.memoryType = Table("glpi_devicememorytypes", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(MemoryType, self.memoryType)
 
         self.computerMemory = Table(
             "glpi_items_devicememories",
             self.metadata,
             Column("items_id", Integer, ForeignKey("glpi_computers_pulse.id")),
             Column("devicememories_id", Integer, ForeignKey("glpi_devicememories.id")),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(ComputerMemory, self.computerMemory)
+        mapper_registry.map_imperatively(ComputerMemory, self.computerMemory)
 
         # interfaces types
-        self.interfaceType = Table("glpi_interfacetypes", self.metadata, autoload=True)
+        self.interfaceType = Table("glpi_interfacetypes", self.metadata, autoload_with=self.engine_glpi)
 
         # os
-        self.os = Table("glpi_operatingsystems", self.metadata, autoload=True)
-        mapper(OS, self.os)
+        self.os = Table("glpi_operatingsystems", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(OS, self.os)
 
         self.os_sp = Table(
-            "glpi_operatingsystemservicepacks", self.metadata, autoload=True
+            "glpi_operatingsystemservicepacks", self.metadata, autoload_with=self.engine_glpi
         )
-        mapper(OsSp, self.os_sp)
+        mapper_registry.map_imperatively(OsSp, self.os_sp)
 
         self.os_arch = Table(
-            "glpi_operatingsystemarchitectures", self.metadata, autoload=True
+            "glpi_operatingsystemarchitectures", self.metadata, autoload_with=self.engine_glpi
         )
-        mapper(OsArch, self.os_arch)
+        mapper_registry.map_imperatively(OsArch, self.os_arch)
 
         # domain
-        self.domain = Table("glpi_domains", self.metadata, autoload=True)
-        mapper(Domain, self.domain)
+        self.domain = Table("glpi_domains", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Domain, self.domain)
 
         # glpi_infocoms
         self.infocoms = Table(
@@ -440,23 +433,23 @@ class Glpi110(DatabaseHelper):
             self.metadata,
             Column("suppliers_id", Integer, ForeignKey("glpi_suppliers.id")),
             Column("items_id", Integer, ForeignKey("glpi_computers_pulse.id")),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(Infocoms, self.infocoms)
+        mapper_registry.map_imperatively(Infocoms, self.infocoms)
 
         # glpi_suppliers
-        self.suppliers = Table("glpi_suppliers", self.metadata, autoload=True)
-        mapper(Suppliers, self.suppliers)
+        self.suppliers = Table("glpi_suppliers", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Suppliers, self.suppliers)
 
         # glpi_filesystems
-        self.diskfs = Table("glpi_filesystems", self.metadata, autoload=True)
-        mapper(DiskFs, self.diskfs)
+        self.diskfs = Table("glpi_filesystems", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(DiskFs, self.diskfs)
 
         # glpi_operatingsystemversions
         self.os_version = Table(
-            "glpi_operatingsystemversions", self.metadata, autoload=True
+            "glpi_operatingsystemversions", self.metadata, autoload_with=self.engine_glpi
         )
-        mapper(OsVersion, self.os_version)
+        mapper_registry.map_imperatively(OsVersion, self.os_version)
 
         # Fusion Inventory tables
 
@@ -470,9 +463,9 @@ class Glpi110(DatabaseHelper):
                 Column(
                     "manufacturers_id", Integer, ForeignKey("glpi_manufacturers.id")
                 ),
-                autoload=True,
+                autoload_with=self.engine_glpi,
             )
-            mapper(FusionAntivirus, self.fusionantivirus)
+            mapper_registry.map_imperatively(FusionAntivirus, self.fusionantivirus)
             self.logger.debug("... Success !!")
         except:
             self.logger.warn("Load of fusion antivirus table failed")
@@ -491,9 +484,9 @@ class Glpi110(DatabaseHelper):
                     "glpi_plugin_fusioninventory_locks",
                     self.metadata,
                     Column("items_id", Integer, ForeignKey("glpi_computers_pulse.id")),
-                    autoload=True,
+                    autoload_with=self.engine_glpi,
                 )
-                mapper(FusionLocks, self.fusionlocks)
+                mapper_registry.map_imperatively(FusionLocks, self.fusionlocks)
             except:
                 self.logger.debug("Load of glpi_plugin_fusioninventory_locks failed")
 
@@ -508,9 +501,9 @@ class Glpi110(DatabaseHelper):
                 "glpi_plugin_fusioninventory_agents",
                 self.metadata,
                 Column("computers_id", Integer, ForeignKey("glpi_computers_pulse.id")),
-                autoload=True,
+                autoload_with=self.engine_glpi,
             )
-            mapper(FusionAgents, self.fusionagents)
+            mapper_registry.map_imperatively(FusionAgents, self.fusionagents)
         except:
             try:
                 self.logger.debug("Load glpi_agents")
@@ -518,9 +511,9 @@ class Glpi110(DatabaseHelper):
                     "glpi_agents",
                     self.metadata,
                     Column("items_id", Integer, ForeignKey("glpi_computers_pulse.id")),
-                    autoload=True,
+                    autoload_with=self.engine_glpi,
                 )
-                mapper(FusionAgents, self.fusionagents)
+                mapper_registry.map_imperatively(FusionAgents, self.fusionagents)
             except:
                 self.logger.warn("Load of glpi_agents table failed")
                 self.logger.warn(
@@ -533,37 +526,37 @@ class Glpi110(DatabaseHelper):
             self.metadata,
             Column("items_id", Integer, ForeignKey("glpi_computers_pulse.id")),
             Column("filesystems_id", Integer, ForeignKey("glpi_filesystems.id")),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(Disk, self.disk)
+        mapper_registry.map_imperatively(Disk, self.disk)
 
         # GLPI 0.90 Network tables
         # TODO take care with the itemtype should we always set it to Computer => Yes
 
         # TODO Are these table needed (inherit of previous glpi database*py files) ?
         self.networkinterfaces = Table(
-            "glpi_networkinterfaces", self.metadata, autoload=True
+            "glpi_networkinterfaces", self.metadata, autoload_with=self.engine_glpi
         )
-        mapper(NetworkInterfaces, self.networkinterfaces)
+        mapper_registry.map_imperatively(NetworkInterfaces, self.networkinterfaces)
 
-        self.net = Table("glpi_networks", self.metadata, autoload=True)
-        mapper(Net, self.net)
+        self.net = Table("glpi_networks", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Net, self.net)
 
         # New network tables
-        self.ipnetworks = Table("glpi_ipnetworks", self.metadata, autoload=True)
-        mapper(IPNetworks, self.ipnetworks)
+        self.ipnetworks = Table("glpi_ipnetworks", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(IPNetworks, self.ipnetworks)
 
         self.ipaddresses_ipnetworks = Table(
             "glpi_ipaddresses_ipnetworks",
             self.metadata,
             Column("ipaddresses_id", Integer, ForeignKey("glpi_ipaddresses.id")),
             Column("ipnetworks_id", Integer, ForeignKey("glpi_networks.id")),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(IPAddresses_IPNetworks, self.ipaddresses_ipnetworks)
+        mapper_registry.map_imperatively(IPAddresses_IPNetworks, self.ipaddresses_ipnetworks)
 
-        self.ipaddresses = Table("glpi_ipaddresses", self.metadata, autoload=True)
-        mapper(
+        self.ipaddresses = Table("glpi_ipaddresses", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(
             IPAddresses,
             self.ipaddresses,
             properties={
@@ -582,8 +575,8 @@ class Glpi110(DatabaseHelper):
             },
         )
 
-        self.networknames = Table("glpi_networknames", self.metadata, autoload=True)
-        mapper(
+        self.networknames = Table("glpi_networknames", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(
             NetworkNames,
             self.networknames,
             properties={
@@ -601,8 +594,8 @@ class Glpi110(DatabaseHelper):
             },
         )
 
-        self.networkports = Table("glpi_networkports", self.metadata, autoload=True)
-        mapper(
+        self.networkports = Table("glpi_networkports", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(
             NetworkPorts,
             self.networkports,
             properties={
@@ -658,9 +651,9 @@ class Glpi110(DatabaseHelper):
             Column("states_id", Integer, ForeignKey("glpi_states.id"), nullable=False),
             Column("comment", String(255), nullable=False),
             Column("date_mod", Date, nullable=False),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(
+        mapper_registry.map_imperatively(
             Machine,
             self.machine,
             properties={
@@ -680,8 +673,8 @@ class Glpi110(DatabaseHelper):
         )
 
         # states
-        self.state = Table("glpi_states", self.metadata, autoload=True)
-        mapper(State, self.state)
+        self.state = Table("glpi_states", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(State, self.state)
         # profile
         self.profile = Table(
             "glpi_profiles",
@@ -689,7 +682,7 @@ class Glpi110(DatabaseHelper):
             Column("id", Integer, primary_key=True),
             Column("name", String(255), nullable=False),
         )
-        mapper(Profile, self.profile)
+        mapper_registry.map_imperatively(Profile, self.profile)
 
         # user
         self.user = Table(
@@ -705,7 +698,7 @@ class Glpi110(DatabaseHelper):
             Column("is_deleted", Integer, nullable=False),
             Column("is_active", Integer, nullable=False),
         )
-        mapper(User, self.user)
+        mapper_registry.map_imperatively(User, self.user)
 
         # userprofile
         self.userprofile = Table(
@@ -718,20 +711,20 @@ class Glpi110(DatabaseHelper):
             Column("is_dynamic", Integer),
             Column("is_recursive", Integer),
         )
-        mapper(UserProfile, self.userprofile)
+        mapper_registry.map_imperatively(UserProfile, self.userprofile)
 
         # glpi_manufacturers
-        self.manufacturers = Table("glpi_manufacturers", self.metadata, autoload=True)
-        mapper(Manufacturers, self.manufacturers)
+        self.manufacturers = Table("glpi_manufacturers", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Manufacturers, self.manufacturers)
 
         # software
         self.software = Table(
             "glpi_softwares",
             self.metadata,
             Column("manufacturers_id", Integer, ForeignKey("glpi_manufacturers.id")),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(Software, self.software)
+        mapper_registry.map_imperatively(Software, self.software)
 
         # glpi_inst_software
         self.inst_software = Table(
@@ -741,35 +734,35 @@ class Glpi110(DatabaseHelper):
             Column(
                 "softwareversions_id", Integer, ForeignKey("glpi_softwareversions.id")
             ),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(InstSoftware, self.inst_software)
+        mapper_registry.map_imperatively(InstSoftware, self.inst_software)
 
         # glpi_licenses
         self.licenses = Table(
             "glpi_softwarelicenses",
             self.metadata,
             Column("softwares_id", Integer, ForeignKey("glpi_softwares.id")),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(Licenses, self.licenses)
+        mapper_registry.map_imperatively(Licenses, self.licenses)
 
         # glpi_softwareversions
         self.softwareversions = Table(
             "glpi_softwareversions",
             self.metadata,
             Column("softwares_id", Integer, ForeignKey("glpi_softwares.id")),
-            autoload=True,
+            autoload_with=self.engine_glpi,
         )
-        mapper(SoftwareVersion, self.softwareversions)
+        mapper_registry.map_imperatively(SoftwareVersion, self.softwareversions)
 
         # model
-        self.model = Table("glpi_computermodels", self.metadata, autoload=True)
-        mapper(Model, self.model)
+        self.model = Table("glpi_computermodels", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Model, self.model)
 
         # group
-        self.group = Table("glpi_groups", self.metadata, autoload=True)
-        mapper(Group, self.group)
+        self.group = Table("glpi_groups", self.metadata, autoload_with=self.engine_glpi)
+        mapper_registry.map_imperatively(Group, self.group)
 
         try:
             # mapper suivant plugin
@@ -777,15 +770,15 @@ class Glpi110(DatabaseHelper):
                 "glpi_plugin_fusioninventory_collects",
                 self.metadata,
                 Column("entities_id", Integer, ForeignKey("glpi_entities.id")),
-                autoload=True,
+                autoload_with=self.engine_glpi,
             )
         except NoSuchTableError:
             self.collects = Table(
                 "glpi_plugin_glpiinventory_collects",
                 self.metadata,
-                autoload=True,
+                autoload_with=self.engine_glpi,
             )
-        mapper(Collects, self.collects)
+        mapper_registry.map_imperatively(Collects, self.collects)
 
         try:
             # mapper suivant plugin
@@ -797,15 +790,15 @@ class Glpi110(DatabaseHelper):
                     Integer,
                     ForeignKey("glpi_plugin_fusioninventory_collects.id"),
                 ),
-                autoload=True,
+                autoload_with=self.engine_glpi,
             )
         except NoSuchTableError:
             self.registries = Table(
                 "glpi_plugin_glpiinventory_collects_registries",
                 self.metadata,
-                autoload=True,
+                autoload_with=self.engine_glpi,
             )
-        mapper(Registries, self.registries)
+        mapper_registry.map_imperatively(Registries, self.registries)
 
         try:
             self.regcontents = Table(
@@ -817,15 +810,15 @@ class Glpi110(DatabaseHelper):
                     Integer,
                     ForeignKey("glpi_plugin_fusioninventory_collects_registries.id"),
                 ),
-                autoload=True,
+                autoload_with=self.engine_glpi,
             )
         except:
             self.regcontents = Table(
                 "glpi_plugin_glpiinventory_collects_registries_contents",
                 self.metadata,
-                autoload=True,
+                autoload_with=self.engine_glpi,
             )
-        mapper(RegContents, self.regcontents)
+        mapper_registry.map_imperatively(RegContents, self.regcontents)
 
     # internal query generators
     def __filter_on(self, query):
@@ -901,7 +894,8 @@ class Glpi110(DatabaseHelper):
         """
 
         sql = """select count(id) as count_machines from glpi_computers;"""
-        res = self.engine_glpi.execute(sql)
+        with self.engine_glpi.connect() as conn:
+            res = conn.execute(text(sql)).fetchall()
         for element in res:
             result = element[0]
         return result
@@ -4510,7 +4504,7 @@ class Glpi110(DatabaseHelper):
         resultrecord = {}
         try:
             if ret:
-                for keynameresult in list(ret.keys()):
+                for keynameresult in ret._fields:
                     try:
                         if getattr(ret, keynameresult) is None:
                             resultrecord[keynameresult] = ""
@@ -5906,7 +5900,8 @@ left JOIN
   glpi_operatingsystemversions
 ON
   operatingsystemversions_id = glpi_operatingsystemversions.id;"""
-        res = self.engine_glpi.execute(sql)
+        with self.engine_glpi.connect() as conn:
+            res = conn.execute(text(sql)).fetchall()
         result = [{"os": os, "version": version} for os, version in res]
 
         def _add_element(element, list):
@@ -5997,7 +5992,7 @@ AND
             criterion,
         )
 
-        res = session.execute(sql)
+        res = session.execute(text(sql))
         result = [{"id": a, "hostname": b} for a, b in res]
         return result
 
@@ -6007,7 +6002,7 @@ AND
         if plugin_name != "":
             where_clause = "where directory = '%s'" % plugin_name
         query = session.execute(
-            """select id, directory, name, state from glpi_plugins %s""" % where_clause
+            text("""select id, directory, name, state from glpi_plugins %s""" % where_clause)
         )
 
         result = {}
@@ -6076,7 +6071,7 @@ where concat("UUID", c.id) = "%s"
 %s
 """%(machine_uuid, filter_software, filter_version, filter_manufacturer)
 
-        res = session.execute(sql)
+        res = session.execute(text(sql))
         if res == None:
             return []
 

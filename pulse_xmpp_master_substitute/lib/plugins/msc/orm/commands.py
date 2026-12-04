@@ -10,8 +10,8 @@
 
 # big modules
 import logging
-import sqlalchemy
 import datetime
+from lib.plugins.utils.sqlalchemy_session import create_session
 
 # ORM mappings
 # TODO: PORT PYTHON3
@@ -176,7 +176,7 @@ class Commands(object):
         Returns the list of commands_on_host linked to this command
         If list of target_uuids, returns only uuids of this list
         """
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         myCommandOnHosts = session.query(CommandsOnHost)
         if target_uuids:
             myCommandOnHosts = myCommandOnHosts.join(Target)
@@ -233,7 +233,7 @@ class Commands(object):
 
     def flush(self):
         """Handle SQL flushing"""
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         session.add(self)
         session.flush()
         session.close()
@@ -285,10 +285,10 @@ class Commands(object):
 
 def stop_commands_on_host(cohs):
     groups = CoHManager.setCoHsStateStopped(cohs)
-    session = sqlalchemy.orm.create_session()
+    session = create_session()
 
     for cmd_id, count in list(groups.items()):
-        cmd = session.query(Commands).get(cmd_id)
+        cmd = session.get(Commands, cmd_id)
         # update stats
         cmd.sum_running -= count
         cmd.sum_stopped += count
@@ -302,8 +302,8 @@ def stopCommand(c_id):
     @returns: the list of all related commands_on_host
     @rtype: list
     """
-    session = sqlalchemy.create_session()
-    myCommand = session.query(Commands).get(c_id)
+    session = create_session()
+    myCommand = session.get(Commands, c_id)
     ret = []
     for cmd in myCommand.getCohIds():
         ret.append(cmd)

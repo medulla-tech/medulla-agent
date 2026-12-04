@@ -20,13 +20,14 @@ from sqlalchemy import (
     ForeignKey,
     text,
 )
-from sqlalchemy.orm import sessionmaker, Query, scoped_session, mapper
+from sqlalchemy.orm import sessionmaker, Query, scoped_session
 from sqlalchemy.ext.automap import automap_base
 import functools
 
 from lib.configuration import confParameter
 
 import traceback
+from lib.plugins.utils.sqlalchemy_session import bind_metadata
 
 logger = logging.getLogger()
 
@@ -107,10 +108,11 @@ class AdminDatabase(DatabaseHelper):
                 pool_recycle=self.poolsize,
                 pool_size=self.poolsize,
                 echo=self.config.admin_dbechoquery,
-                convert_unicode=True,
             )
 
-            self.metadata = MetaData(self.engine_admin_base)
+            self.metadata = MetaData()
+
+            bind_metadata(self.metadata, self.engine_admin_base)
             self.Sessionadmin = sessionmaker(bind=self.engine_admin_base)
 
             self.is_activated = True
@@ -128,7 +130,7 @@ class AdminDatabase(DatabaseHelper):
             return False
 
     def map(self):
-        self.base.prepare(self.engine_admin_base, reflect=True)
+        self.base.prepare(autoload_with=self.engine_admin_base)
 
         # Federated tables
         # If needed, excludes tables from this list
@@ -150,7 +152,7 @@ class AdminDatabase(DatabaseHelper):
             self.upd_rules = self.base.classes.upd_rules
             self.upd_list_pakage = self.base.classes.upd_list_pakage
 
-            self.version = Table("version", self.metadata, autoload=True)
+            self.version = Table("version", self.metadata, autoload_with=self.engine_admin_base)
 
             return True
         except Exception:
@@ -159,50 +161,44 @@ class AdminDatabase(DatabaseHelper):
 
     @DatabaseHelper._sessionm
     def get_upd_list(self, session):
-        resultproxy = session.query(self.upd_list).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_list.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_method(self, session):
-        resultproxy = session.query(self.upd_method).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_method.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_msg_send(self, session):
-        resultproxy = session.query(self.upd_msg_send).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_msg_send.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_package(self, session):
-        resultproxy = session.query(self.upd_package).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_package.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_rules(self, session):
-        resultproxy = session.query(self.upd_rules).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_rules.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm
     def get_upd_list_pakage(self, session):
-        resultproxy = session.query(self.upd_list_pakage).all()
         return [
-            {column: value for column, value in rowproxy.items()}
-            for rowproxy in resultproxy
+            dict(row)
+            for row in session.execute(select(self.upd_list_pakage.__table__)).mappings()
         ]
 
     @DatabaseHelper._sessionm

@@ -15,6 +15,7 @@ import logging
 from sqlalchemy import (
     create_engine,
     MetaData,
+    text,
 )
 from sqlalchemy.orm import (
     sessionmaker,
@@ -34,6 +35,7 @@ from lib.configuration import confParameter
 from lib.plugins.glpi.Glpi100 import Glpi100
 from lib.plugins.glpi.Glpi110 import Glpi110
 from lib.plugins.glpi.Itsmng21 import Itsmng21
+from lib.plugins.utils.sqlalchemy_session import bind_metadata
 
 
 class Glpi:
@@ -86,26 +88,26 @@ class Glpi:
                 pool_recycle=self.config.glpi_dbpoolrecycle,
                 pool_size=self.config.glpi_dbpoolsize,
                 pool_timeout=self.config.xmpp_dbpooltimeout,
-                convert_unicode=True,
             )
 
             try:
-                self._glpi_version = (
-                    self.engine_glpi.execute("SELECT version FROM glpi_configs")
-                    .fetchone()[0]
-                    .replace(" ", "")
-                )
-            except OperationalError:
-                self._glpi_version = (
-                    self.engine_glpi.execute(
-                        'SELECT value FROM glpi_configs WHERE name = "version"'
+                with self.engine_glpi.connect() as conn:
+                    self._glpi_version = (
+                        conn.execute(text("SELECT version FROM glpi_configs"))
+                        .fetchone()[0]
+                        .replace(" ", "")
                     )
-                    .fetchone()[0]
-                    .replace(" ", "")
-                )
+            except OperationalError:
+                with self.engine_glpi.connect() as conn:
+                    self._glpi_version = (
+                        conn.execute(text('SELECT value FROM glpi_configs WHERE name = "version"'))
+                        .fetchone()[0]
+                        .replace(" ", "")
+                    )
 
             self.Session = sessionmaker(bind=self.engine_glpi)
-            self.metadata = MetaData(self.engine_glpi)
+            self.metadata = MetaData()
+            bind_metadata(self.metadata, self.engine_glpi)
 
             # Instanciation de la bonne version de GLPI
             versions_map = {

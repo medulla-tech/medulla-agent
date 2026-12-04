@@ -10,7 +10,7 @@
 import logging
 import time
 import datetime
-import sqlalchemy.orm
+from lib.plugins.utils.sqlalchemy_session import create_session
 
 
 class CommandsOnHost(object):
@@ -241,7 +241,7 @@ class CommandsOnHost(object):
 
     def flush(self):
         """Handle SQL flushing"""
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         session.add(self)
         session.flush()
         session.close()
@@ -301,8 +301,8 @@ class CommandsOnHost(object):
 
 
 def startCommandOnHost(coh_id):
-    session = sqlalchemy.orm.create_session()
-    myCommandOnHost = session.query(CommandsOnHost).get(coh_id)
+    session = create_session()
+    myCommandOnHost = session.get(CommandsOnHost, coh_id)
     session.close()
 
     if myCommandOnHost.current_state in ("done", "failed", "over_timed"):
@@ -316,8 +316,8 @@ def startCommandOnHost(coh_id):
 
 
 def stopCommandOnHost(coh_id):
-    session = sqlalchemy.orm.create_session()
-    myCommandOnHost = session.query(CommandsOnHost).get(coh_id)
+    session = create_session()
+    myCommandOnHost = session.get(CommandsOnHost, coh_id)
     session.close()
     myCommandOnHost.setStateStopped()
     myCommandOnHost.next_launch_date = "2031-12-31 23:59:59"
@@ -325,8 +325,8 @@ def stopCommandOnHost(coh_id):
 
 
 def togglePauseCommandOnHost(coh_id):
-    session = sqlalchemy.orm.create_session()
-    myCommandOnHost = session.query(CommandsOnHost).get(coh_id)
+    session = create_session()
+    myCommandOnHost = session.get(CommandsOnHost, coh_id)
     session.close()
     myCommandOnHost.toggleStatePaused()
 
@@ -342,9 +342,9 @@ class CoHManager:
         @param coh_balances: list of tuples (id, balance)
         @type coh_balances: list
         """
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         for coh_id, balance in coh_balances:
-            myCommandOnHost = session.query(CommandsOnHost).get(coh_id)
+            myCommandOnHost = session.get(CommandsOnHost, coh_id)
             if myCommandOnHost:
                 myCommandOnHost.balance = balance
                 session.add(myCommandOnHost)
@@ -359,9 +359,9 @@ class CoHManager:
         @param ids: list of ids to update
         @type ids: list
         """
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         for id in ids:
-            myCommandOnHost = session.query(CommandsOnHost).get(id)
+            myCommandOnHost = session.get(CommandsOnHost, id)
             if myCommandOnHost:
                 myCommandOnHost.current_state = state
                 session.add(myCommandOnHost)
@@ -386,9 +386,9 @@ class CoHManager:
         @param ids: list of ids to update
         @type ids: list
         """
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         for id in ids:
-            myCommandOnHost = session.query(CommandsOnHost).get(id)
+            myCommandOnHost = session.get(CommandsOnHost, id)
             if myCommandOnHost:
                 if myCommandOnHost.current_state in ("done", "failed", "over_timed"):
                     continue
@@ -409,9 +409,9 @@ class CoHManager:
         @rtype: dict
         """
         cmd_groups = {}
-        session = sqlalchemy.orm.create_session()
+        session = create_session()
         for id in ids:
-            coh = session.query(CommandsOnHost).get(id)
+            coh = session.get(CommandsOnHost, id)
             if coh:
                 if coh.isStateDone() or coh.isStateFailed() or coh.isStateOverTimed():
                     continue

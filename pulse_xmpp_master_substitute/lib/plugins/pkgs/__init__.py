@@ -20,7 +20,9 @@ from sqlalchemy import (
     desc,
     distinct,
 )
-from sqlalchemy.orm import create_session, mapper
+from sqlalchemy import text
+from sqlalchemy.orm import registry
+from lib.plugins.utils.sqlalchemy_session import bind_metadata, create_session
 from sqlalchemy.exc import NoSuchTableError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm import scoped_session
@@ -45,6 +47,8 @@ from lib.plugins.xmpp import XmppMasterDatabase
 # Imported last
 import logging
 import functools
+
+mapper_registry = registry()
 
 logger = logging.getLogger()
 NB_DB_CONN_TRY = 2
@@ -120,15 +124,16 @@ class PkgsDatabase(DatabaseHelper):
                 pool_recycle=self.config.pkgs_dbpoolrecycle,
                 pool_size=self.config.pkgs_dbpoolsize,
                 pool_timeout=self.config.pkgs_dbpooltimeout,
-                convert_unicode=True,
             )
 
-            self.metadata = MetaData(self.engine_pkgsmmaster_base)
+            self.metadata = MetaData()
+
+            bind_metadata(self.metadata, self.engine_pkgsmmaster_base)
             if not self.initTables():
                 return False
 
             self.initMappers()
-            self.metadata.create_all()
+            self.metadata.create_all(self.engine_pkgsmmaster_base)
             # FIXME: should be removed
             self.session = create_session(bind=self.engine_pkgsmmaster_base)
             if self.session is not None:
@@ -148,47 +153,47 @@ class PkgsDatabase(DatabaseHelper):
         """
         try:
             # packages
-            self.package = Table("packages", self.metadata, autoload=True)
+            self.package = Table("packages", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
 
             # extensions
-            self.extensions = Table("extensions", self.metadata, autoload=True)
+            self.extensions = Table("extensions", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
 
             # Dependencies
-            self.dependencies = Table("dependencies", self.metadata, autoload=True)
+            self.dependencies = Table("dependencies", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
 
             # Syncthingsync
-            self.syncthingsync = Table("syncthingsync", self.metadata, autoload=True)
+            self.syncthingsync = Table("syncthingsync", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
             # package_pending_exclusions
             self.package_pending_exclusions = Table(
-                "package_pending_exclusions", self.metadata, autoload=True
+                "package_pending_exclusions", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_shares_ars_web
             self.pkgs_shares_ars_web = Table(
-                "pkgs_shares_ars_web", self.metadata, autoload=True
+                "pkgs_shares_ars_web", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_shares_ars
             self.pkgs_shares_ars = Table(
-                "pkgs_shares_ars", self.metadata, autoload=True
+                "pkgs_shares_ars", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_shares
-            self.pkgs_shares = Table("pkgs_shares", self.metadata, autoload=True)
+            self.pkgs_shares = Table("pkgs_shares", self.metadata, autoload_with=self.engine_pkgsmmaster_base)
 
             # pkgs_rules_algos
             self.pkgs_rules_algos = Table(
-                "pkgs_rules_algos", self.metadata, autoload=True
+                "pkgs_rules_algos", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_rules_global
             self.pkgs_rules_global = Table(
-                "pkgs_rules_global", self.metadata, autoload=True
+                "pkgs_rules_global", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
 
             # pkgs_rules_local
             self.pkgs_rules_local = Table(
-                "pkgs_rules_local", self.metadata, autoload=True
+                "pkgs_rules_local", self.metadata, autoload_with=self.engine_pkgsmmaster_base
             )
         except NoSuchTableError as e:
             self.logger.error(
@@ -204,7 +209,7 @@ class PkgsDatabase(DatabaseHelper):
         """
 
         Base = automap_base()
-        Base.prepare(self.engine_pkgsmmaster_base, reflect=True)
+        Base.prepare(autoload_with=self.engine_pkgsmmaster_base)
 
         # Only federated tables (beginning by local_) are automatically mapped
         # If needed, excludes tables from this list
@@ -216,17 +221,17 @@ class PkgsDatabase(DatabaseHelper):
             if table_name.startswith("local"):
                 setattr(self, table_name.capitalize(), mapped_class)
 
-        mapper(Packages, self.package)
-        mapper(Extensions, self.extensions)
-        mapper(Dependencies, self.dependencies)
-        mapper(Syncthingsync, self.syncthingsync)
-        mapper(Package_pending_exclusions, self.package_pending_exclusions)
-        mapper(Pkgs_shares, self.pkgs_shares)
-        mapper(Pkgs_shares_ars, self.pkgs_shares_ars)
-        mapper(Pkgs_shares_ars_web, self.pkgs_shares_ars_web)
-        mapper(Pkgs_rules_algos, self.pkgs_rules_algos)
-        mapper(Pkgs_rules_global, self.pkgs_rules_global)
-        mapper(Pkgs_rules_local, self.pkgs_rules_local)
+        mapper_registry.map_imperatively(Packages, self.package)
+        mapper_registry.map_imperatively(Extensions, self.extensions)
+        mapper_registry.map_imperatively(Dependencies, self.dependencies)
+        mapper_registry.map_imperatively(Syncthingsync, self.syncthingsync)
+        mapper_registry.map_imperatively(Package_pending_exclusions, self.package_pending_exclusions)
+        mapper_registry.map_imperatively(Pkgs_shares, self.pkgs_shares)
+        mapper_registry.map_imperatively(Pkgs_shares_ars, self.pkgs_shares_ars)
+        mapper_registry.map_imperatively(Pkgs_shares_ars_web, self.pkgs_shares_ars_web)
+        mapper_registry.map_imperatively(Pkgs_rules_algos, self.pkgs_rules_algos)
+        mapper_registry.map_imperatively(Pkgs_rules_global, self.pkgs_rules_global)
+        mapper_registry.map_imperatively(Pkgs_rules_local, self.pkgs_rules_local)
 
     ####################################
 
@@ -552,7 +557,7 @@ class PkgsDatabase(DatabaseHelper):
                 uuidpackage,
                 userJID,
             )
-            session.execute(sql)
+            session.execute(text(sql))
             session.commit()
             session.flush()
 
@@ -596,7 +601,7 @@ class PkgsDatabase(DatabaseHelper):
                 `syncthingsync`.`date` < DATE_SUB(NOW(), INTERVAL %d SECOND);"""
             % timeseconde
         )
-        session.execute(sql)
+        session.execute(text(sql))
         session.commit()
         session.flush()
 
@@ -816,7 +821,7 @@ class PkgsDatabase(DatabaseHelper):
                 FROM
                     pkgs.pkgs_rules_algos
                 ORDER BY level;"""
-        result = session.execute(sql)
+        result = session.execute(text(sql))
         session.commit()
         session.flush()
         return [x for x in result]
@@ -865,7 +870,7 @@ class PkgsDatabase(DatabaseHelper):
             whereclause,
             typeclause,
         )
-        result = session.execute(sql)
+        result = session.execute(text(sql))
         session.commit()
         session.flush()
         ret = []
@@ -930,7 +935,7 @@ class PkgsDatabase(DatabaseHelper):
                 share_id
             )
 
-        result = session.execute(sql)
+        result = session.execute(text(sql))
         session.commit()
         session.flush()
         return [x for x in result][0][0]
@@ -962,7 +967,7 @@ class PkgsDatabase(DatabaseHelper):
                 WHERE
                      pkgs.pkgs_shares.enabled = 1;"""
         logging.getLogger().debug(str(sql))
-        result = session.execute(sql)
+        result = session.execute(text(sql))
         session.commit()
         session.flush()
         ret = []

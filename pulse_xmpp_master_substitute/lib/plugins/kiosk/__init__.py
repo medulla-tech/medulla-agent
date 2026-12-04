@@ -141,12 +141,11 @@ class KioskDatabase(Singleton):
                 pool_recycle=self.config.kiosk_dbpoolrecycle,
                 pool_size=self.config.kiosk_dbpoolsize,
                 pool_timeout=self.config.kiosk_dbpooltimeout,
-                convert_unicode=True,
             )
             self.Sessionkiosk = sessionmaker(bind=self.engine_kiosk_base)
 
             Base = automap_base()
-            Base.prepare(self.engine_kiosk_base, reflect=True)
+            Base.prepare(autoload_with=self.engine_kiosk_base)
 
             # Only federated tables (beginning by local_) are automatically mapped
             # If needed, excludes tables from this list

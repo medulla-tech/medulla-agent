@@ -15,6 +15,7 @@ import json
 import hashlib
 import datetime
 from sqlalchemy import create_engine
+from sqlalchemy import text
 from sqlalchemy import Column, String, Integer, DateTime, Text
 from optparse import OptionParser
 from lib.utils import StreamToLogger
@@ -24,9 +25,9 @@ import copy
 import traceback
 from sqlalchemy.orm import sessionmaker
 import re
-from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import declarative_base
 from lib.logcolor import add_coloring_to_emit_ansi
-import imp
+import importlib
 
 logger = logging.getLogger()
 Base = declarative_base()
@@ -225,7 +226,7 @@ def md5(fname):
 
 
 if sys.version_info < (3, 0):
-    imp.reload(sys)
+    importlib.reload(sys)
     sys.setdefaultencoding("utf8")
 else:
     raw_input = input
@@ -294,7 +295,7 @@ class MUCBot(slixmpp.ClientXMPP):
                 status,
                 sessionid,
             )
-            session.execute(sql)
+            session.execute(text(sql))
             session.commit()
             session.flush()
         except Exception as e:
