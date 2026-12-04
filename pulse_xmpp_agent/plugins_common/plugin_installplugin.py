@@ -9,7 +9,7 @@ import importlib.util
 from importlib.machinery import SourceFileLoader
 from lib.utils import set_logging_level
 
-plugin = {"VERSION": "1.29", "NAME": "installplugin", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.30", "NAME": "installplugin", "TYPE": "all"}  # fmt: skip
 
 
 def _validate_plugin_file(pathfile):
@@ -49,16 +49,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         namefile = os.path.join(objectxmpp.config.pathplugins, pluginname)
         tempfile = f"{namefile}.tmp"
         target = getattr(message.get("to"), "user", "unknown")
-        expected_version = data.get("version", "unknown")
-
-        logger.info(
-            "(AGENT)Installing plugin candidate plugin=%s target=%s final_path=%s tmp_path=%s expected_version=%s",
-            pluginname,
-            target,
-            namefile,
-            tempfile,
-            expected_version,
-        )
         try:
             raw = data.get("datafile", "")
             # New senders encode content as base64 (content_b64 flag).
@@ -80,10 +70,8 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 "msg"
             ] = f'Installing plugin {pluginname} on {target} (validated {metadata.get("VERSION")})'
             logger.info(
-                "(AGENT)Plugin installed plugin=%s target=%s final_path=%s installed_version=%s",
+                "Plugin %s installed, version %s",
                 pluginname,
-                target,
-                namefile,
                 metadata.get("VERSION", "unknown"),
             )
         except Exception as e:
@@ -94,15 +82,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     pass
 
             reason = str(e).replace("\n", " ").strip()
-            logger.error(
-                "(AGENT)Plugin validation failed plugin=%s target=%s final_path=%s tmp_path=%s expected_version=%s reason=%s",
-                pluginname,
-                target,
-                namefile,
-                tempfile,
-                expected_version,
-                reason,
-            )
+            logger.error("Plugin %s not installed: %s", pluginname, reason)
             dataerreur["data"][
                 "msg"
             ] = f'Installing plugin {pluginname} on {target} failed: {reason}'

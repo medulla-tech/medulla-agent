@@ -7,7 +7,6 @@ import os
 from packaging.version import Version
 import logging
 from lib import utils
-import platform
 import tempfile
 from lib.agentconffile import (
     medullaPath,
@@ -17,21 +16,48 @@ CACERTVERSION = "1.2"
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.5", "NAME": "updatecacert", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.6", "NAME": "updatecacert", "TYPE": "machine", "OS": ["win", "linux"]}  # fmt: skip
 
 
 @utils.set_logging_level
 def action(xmppobject, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
     try:
         # Update if version is lower
         installed_version = checkcacertversion()
+        if installed_version is None:
+            logger.debug(
+                "Medulla CA certificate cannot be checked on this system, update skipped"
+            )
+            return
         if Version(installed_version) < Version(CACERTVERSION):
             updatecacert(xmppobject, installed_version)
+        else:
+            logger.debug(
+                "Medulla CA certificate %s already installed, nothing to do",
+                installed_version,
+            )
     except Exception:
-        pass
+        logger.exception("Medulla CA certificate update failed")
+
+
+def linux_ca_store():
+    """Where this Linux keeps its trusted CAs: bundle, anchors folder, file extension
+    and refresh command. None when the family is not recognised."""
+    if os.path.isdir("/etc/pki/ca-trust/source/anchors"):
+        return {
+            "bundle": "/etc/ssl/certs/ca-bundle.crt",
+            "anchors": "/etc/pki/ca-trust/source/anchors/",
+            "extension": ".cert.pem",
+            "command": "update-ca-trust extract",
+        }
+    if os.path.isdir("/usr/local/share/ca-certificates"):
+        return {
+            "bundle": "/etc/ssl/certs/ca-certificates.crt",
+            "anchors": "/usr/local/share/ca-certificates/",
+            "extension": ".crt",
+            "command": "update-ca-certificates",
+        }
+    return None
 
 
 def checkcacertversion():
@@ -47,29 +73,17 @@ def checkcacertversion():
         return cacertversion
 
     elif sys.platform.startswith("linux"):
-        if platform.linux_distribution()[0] in [
-            "CentOS Linux",
-            "centos",
-            "fedora",
-            "Red Hat Enterprise Linux Server",
-            "redhat",
-            "Mageia",
-        ]:
-            cacerts_path = "/etc/ssl/certs/ca-bundle.crt"
-        elif platform.linux_distribution()[0] in ["debian"]:
-            cacerts_path = "/etc/ssl/certs/ca-certificates.crt"
+        store = linux_ca_store()
+        if store is None:
+            return None
         cmdCertCheck = (
             "awk -v cmd='openssl x509 -noout -subject' '/BEGIN/{close(cmd)};{print | cmd}' < %s |grep Pulse"
-            % cacerts_path
+            % store["bundle"]
         )
         cmd_result = utils.simplecommand(cmdCertCheck)
-        if cmd_result["code"] == 0:
-            # The certificate is installed.
-            cacertversion = CACERTVERSION
-        else:
-            # The certificate is not installed. We will force installation by returning
-            # version 0.0
-            cacertversion = "0.0"
+        # Not installed: version 0.0 forces the installation
+        return CACERTVERSION if cmd_result["code"] == 0 else "0.0"
+    return None
 
 
 def updatecacertversion(version):
@@ -83,12 +97,11 @@ def updatecacertversion(version):
 
         for cmd in commands:
             result = utils.simplecommand(cmd)
-            if result["code"] == 0:
-                logger.info(
-                    f"We successfully updated Medulla CA Cert to version {CACERTVERSION}"
+            if result["code"] != 0:
+                logger.error(
+                    "Medulla CA certificate registry update failed on command %s",
+                    cmd,
                 )
-            else:
-                logger.error(f"Failed to execute command: {cmd}")
 
         if version == "0.0":
             commands = [
@@ -102,11 +115,10 @@ def updatecacertversion(version):
 
             for cmd in commands:
                 result = utils.simplecommand(cmd)
-            logger.info("CA Certificate version updated.")
 
 
 def updatecacert(xmppobject, installed_version):
-    logger.info("Updating CA Certificates.")
+    logger.info("Updating Medulla CA certificates to version %s", CACERTVERSION)
     filename_chain = "medulla-ca-chain.cert.pem"
     filename_root = "medulla-rootca.cert.pem"
 
@@ -117,37 +129,29 @@ def updatecacert(xmppobject, installed_version):
         windows_tempdir = os.path.join("c:\\", "Windows", "Temp")
         install_tempdir = tempfile.mkdtemp(dir=windows_tempdir)
     elif sys.platform.startswith("linux"):
-        if platform.linux_distribution()[0] in [
-            "CentOS Linux",
-            "centos",
-            "fedora",
-            "Red Hat Enterprise Linux Server",
-            "redhat",
-            "Mageia",
-        ]:
-            install_tempdir = "/etc/pki/ca-trust/source/anchors/"
-        elif platform.linux_distribution()[0] in ["debian"]:
-            install_tempdir = "/usr/local/share/ca-certificates/"
-    logger.debug("Downloading %s" % dl_url_chain)
+        store = linux_ca_store()
+        install_tempdir = store["anchors"]
+        # The store only reads the files carrying its own extension
+        filename_chain = "medulla-ca-chain" + store["extension"]
+        filename_root = "medulla-rootca" + store["extension"]
+    logger.debug("Downloading Medulla CA certificate %s", dl_url_chain)
     result, txtmsg = utils.downloadfile(
         dl_url_chain, os.path.join(install_tempdir, filename_chain)
     ).downloadurl()
-    if result:
-        # Download success
-        logger.info("%s" % txtmsg)
-    else:
+    if not result:
         # Download error
-        logger.error("%s" % txtmsg)
-    logger.debug("Downloading %s" % dl_url_root)
+        logger.error(
+            "Medulla CA certificate %s download failed: %s", filename_chain, txtmsg
+        )
+    logger.debug("Downloading Medulla CA certificate %s", dl_url_root)
     result, txtmsg = utils.downloadfile(
         dl_url_root, os.path.join(install_tempdir, filename_root)
     ).downloadurl()
-    if result:
-        # Download success
-        logger.info("%s" % txtmsg)
-    else:
+    if not result:
         # Download error
-        logger.error("%s" % txtmsg)
+        logger.error(
+            "Medulla CA certificate %s download failed: %s", filename_root, txtmsg
+        )
     current_dir = os.getcwd()
     os.chdir(install_tempdir)
 
@@ -157,45 +161,42 @@ def updatecacert(xmppobject, installed_version):
         cmd_result = utils.simplecommand(cmd)
         if cmd_result["code"] == 0:
             logger.info(
-                "%s installed successfully to version %s"
-                % (filename_root, CACERTVERSION)
+                "Medulla CA certificate %s installed in version %s",
+                filename_root,
+                CACERTVERSION,
             )
         else:
             logger.error(
-                "Error installing %s: %s" % (filename_root, cmd_result["result"])
+                "Medulla CA certificate %s installation failed: %s",
+                filename_root,
+                cmd_result["result"],
             )
         cmd = "certutil -addstore ca %s" % filename_chain
         cmd_result = utils.simplecommand(cmd)
         if cmd_result["code"] == 0:
             logger.info(
-                "%s installed successfully to version %s"
-                % (filename_chain, CACERTVERSION)
+                "Medulla CA certificate %s installed in version %s",
+                filename_chain,
+                CACERTVERSION,
             )
             updatecacertversion(CACERTVERSION)
         else:
             logger.error(
-                "Error installing %s: %s" % (filename_chain, cmd_result["result"])
+                "Medulla CA certificate %s installation failed: %s",
+                filename_chain,
+                cmd_result["result"],
             )
     elif sys.platform.startswith("linux"):
-        if platform.linux_distribution()[0] in [
-            "CentOS Linux",
-            "centos",
-            "fedora",
-            "Red Hat Enterprise Linux Server",
-            "redhat",
-            "Mageia",
-        ]:
-            cmd = "update-ca-trust extract"
-        elif platform.linux_distribution()[0] in ["debian"]:
-            cmd = "update-ca-certificates"
+        cmd = store["command"]
         cmd_result = utils.simplecommand(cmd)
         if cmd_result["code"] == 0:
             logger.info(
-                "%s installed successfully to version %s"
-                % (filename_chain, CACERTVERSION)
+                "Medulla CA certificates installed in version %s", CACERTVERSION
             )
             updatecacertversion(CACERTVERSION)
         else:
             logger.error(
-                "Error installing %s: %s" % (filename_chain, cmd_result["result"])
+                "Medulla CA certificates installation with %s failed: %s",
+                cmd,
+                cmd_result["result"],
             )

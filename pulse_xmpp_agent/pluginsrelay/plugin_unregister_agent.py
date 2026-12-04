@@ -9,7 +9,7 @@ from lib import utils
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.0", "NAME": "unregister_agent", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "1.1", "NAME": "unregister_agent", "TYPE": "relayserver"}  # fmt: skip
 
 """
     This plugin is used to unregister an ejabberd account of old accounts.
@@ -17,13 +17,6 @@ plugin = {"VERSION": "1.0", "NAME": "unregister_agent", "TYPE": "relayserver"}  
 
 
 def action(xmppobject, action, sessionid, data, msg, dataerreur):
-    logger.debug(
-        "---------------------------------------------------------------------"
-    )
-    logger.debug(plugin)
-    logger.debug(
-        "----------------------------------------------------------------------"
-    )
     if (
         "user" in data
         and "domain" in data

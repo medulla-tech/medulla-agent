@@ -49,9 +49,6 @@ class Update_Remote_Agent:
         for path_dir_remoteagent in dir_create:
             if not os.path.exists(path_dir_remoteagent):
                 os.makedirs(path_dir_remoteagent)
-                logging.getLogger().debug(
-                    f"update_remote_agent: Creating folder for remote base agent : {dir_agent_base}"
-                )
         if os.path.exists(os.path.join(dir_agent_base, "agentversion")):
             self.load_list_md5_agentbase()
 
@@ -120,9 +117,10 @@ class Update_Remote_Agent:
         for filename in list_script_python_for_update:
             filepath = os.path.join(self.dir_agent_base, filename)
             if not os.path.isfile(filepath):
-                logger.info(
-                    "update_remote_agent: fichier programme absent de l'image, ignore pour le descripteur : %s"
-                    % filepath
+                logger.warning(
+                    "Program file %s is missing from the agent image %s, left out of the descriptor",
+                    filename,
+                    self.dir_agent_base,
                 )
                 continue
             self.directory["program_agent"][filename] = hashlib.md5(
@@ -179,7 +177,7 @@ def agentinfoversion(xmppobject):
             f"{shlex.quote(os.path.join(pythonModulesPath, '..', 'replicator.py'))} "
             "-i -v"
         )
-    logger.debug(f"cmd : {cmd}")
+    logger.debug("Reading the agent update state with %s", cmd)
     result = simplecommand(cmd)
     resultobj = {}
     rr = [x.rstrip() for x in result["result"]]

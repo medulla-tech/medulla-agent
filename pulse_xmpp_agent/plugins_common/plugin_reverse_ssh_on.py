@@ -27,29 +27,25 @@ if sys.platform.startswith("win"):
     import win32api
 
 logger = logging.getLogger()
-plugin = {"VERSION": "4.5", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "4.6", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
 
 
 def checkresult(result):
     if result["codereturn"] != 0:
         if len(result["result"]) == 0:
             result["result"][0] = ""
-        logger.error("error : %s" % result["result"][-1])
+        logger.error("Reverse SSH command failed: %s", result["result"][-1])
     return result["codereturn"] == 0
 
 
 def runProcess(cmd, shell=False, envoption=os.environ):
-    logger.debug("START COMMAND %s" % cmd)
+    logger.debug("Starting the reverse SSH command %s", cmd)
     args = shlex.split(cmd)
     return Popen(args, env=envoption, shell=shell).pid
 
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("%s" % (json.dumps(data, indent=4)))
-    logger.debug("###################################################")
     returnmessage = dataerreur
     returnmessage["ret"] = 0
     if objectxmpp.config.agenttype in ["relayserver"]:
@@ -58,11 +54,19 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         username = "reversessh"
         result, msglog = utils.reversessh_useraccount_mustexist_on_relay(username)
         if result is False:
-            logger.error(msglog)
+            logger.error(
+                "Reverse SSH account %s could not be checked on the relay: %s",
+                username,
+                msglog,
+            )
         msg.append(msglog)
         result, msglog = utils.reversessh_keys_mustexist_on_relay(username)
         if result is False:
-            logger.error(msglog)
+            logger.error(
+                "Reverse SSH keys of %s could not be checked on the relay: %s",
+                username,
+                msglog,
+            )
         msg.append(msglog)
         # Write message to logger
         for line in msg:
@@ -86,13 +90,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         else:
             reversessh_server_port = "22"
 
-        logger.debug("PROCESSING RELAYSERVER")
         if message["from"] == "console" or message["from"] == "master@pulse/MASTER":
             if "request" not in data:
                 objectxmpp.send_message_agent("console", dataerreur)
                 return
             if data["request"] == "askinfo":
-                logger.debug("Processing of request askinfo")
                 returnmessage["data"] = data
                 returnmessage["data"]["fromplugin"] = plugin["NAME"]
                 returnmessage["data"]["typeinfo"] = "info_xmppmachinebyuuid"
@@ -112,8 +114,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 returnmessage["ret"] = 0
                 returnmessage["action"] = "askinfo"
                 del returnmessage["data"]["request"]
-                logger.debug("Send master this data")
-                logger.debug("%s" % json.dumps(returnmessage, indent=4))
                 objectxmpp.send_message_agent(
                     "master@pulse/MASTER", returnmessage, mtype="chat"
                 )
@@ -124,7 +124,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 objectxmpp.send_message_agent(message["to"], dataerreur)
                 return
             if data["request"] == "askinfo":
-                logger.debug("Processing of request askinfo")
                 returnmessage["data"] = data
                 returnmessage["data"]["fromplugin"] = plugin["NAME"]
                 returnmessage["data"]["typeinfo"] = "info_xmppmachinebyuuid"
@@ -145,14 +144,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 returnmessage["action"] = "askinfo"
                 returnmessage["sessionid"] = sessionid
                 del returnmessage["data"]["request"]
-                logger.debug("Send relayagent this data")
-                logger.debug("%s" % json.dumps(returnmessage, indent=4))
                 objectxmpp.send_message_agent(
                     "master@pulse/MASTER", returnmessage, mtype="chat"
                 )
                 return
     else:
-        logger.debug("PROCESSING MACHINE")
         objectxmpp.xmpplog(
             "REVERSE SSH",
             type="noset",
@@ -173,7 +169,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             username = "medullauser" if sys.platform.startswith("darwin") else "pulseuser"
             result, msglog = utils.create_idrsa_on_client(username, data["key"])
             if result is False:
-                logger.error(msglog)
+                logger.error(
+                    "Reverse SSH private key of %s could not be written: %s",
+                    username,
+                    msglog,
+                )
             objectxmpp.xmpplog(
                 msglog,
                 type="noset",
@@ -241,14 +241,13 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     data["persistence"] = "no"
                 if "persistence" in data and data["persistence"].lower() != "no":
                     if data["persistence"] in objectxmpp.reversesshmanage:
-                        logger.info(
-                            "Closing reverse ssh tunnel %s"
-                            % str(objectxmpp.reversesshmanage[data["persistence"]])
+                        logger.debug(
+                            "Closing the previous reverse SSH tunnel, PID %s",
+                            objectxmpp.reversesshmanage[data["persistence"]],
                         )
                         cmd = "kill -9 %s" % str(
                             objectxmpp.reversesshmanage[data["persistence"]]
                         )
-                        logger.info(cmd)
                         utils.simplecommandstr(cmd)
                         objectxmpp.xmpplog(
                             "Closing reverse ssh tunnel %s"
@@ -270,7 +269,12 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     objectxmpp.reversesshmanage[data["persistence"]] = str(result.pid)
                 else:
                     objectxmpp.reversesshmanage["other"] = str(result.pid)
-                logger.info("creation reverse ssh pid = %s" % str(result.pid))
+                logger.info(
+                    "Reverse SSH tunnel started, relay port %s, local port %s, PID %s",
+                    data["port"],
+                    remoteport,
+                    result.pid,
+                )
                 objectxmpp.xmpplog(
                     "Creating reverse ssh tunnel from machine : %s "
                     "[type: %s / port :%s]"
@@ -365,7 +369,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         continue
                     pid = utils.file_get_contents(f).strip(" \n\r\t")
                     cmd = "taskkill /F /PID %s" % str(pid)
-                    logger.info(cmd)
+                    logger.debug("Closing the reverse SSH tunnel, PID %s", pid)
                     utils.simplecommand(cmd)
                     os.remove(f)
                     objectxmpp.xmpplog(
@@ -425,9 +429,8 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                             touser="",
                         )
                     else:
-                        logger.debug("############### reverse_ssh_stdout vide #####################")
+                        pass
                     if os.path.isfile(reverse_ssh_stderr) and os.path.getsize(reverse_ssh_stderr) > 0:
-                        logger.debug("############### STDERR #####################")
                         with open(reverse_ssh_stderr, "r", encoding="utf-8", errors="replace") as f:
                             reversessh_debug_content_err = f.read()
                         objectxmpp.xmpplog(
@@ -445,29 +448,47 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                             touser="",
                         )
                     else:
-                        logger.debug("############### reverse_ssh_stdout vide #####################")
+                        pass
 
-                time.sleep(2)
-                for f in [
-                    os.path.join(medullaPath(), "bin", x)
-                    for x in os.listdir(searchreversesshprocess)
-                    if x[-4:] == ".pid"
-                ]:
+                # The PID file of the tunnel can appear a few seconds after the script
+                pidfiles = []
+                for _ in range(10):
+                    time.sleep(1)
+                    pidfiles = [
+                        os.path.join(medullaPath(), "bin", x)
+                        for x in os.listdir(searchreversesshprocess)
+                        if x[-4:] == ".pid" and x != "kiosk.pid"
+                    ]
+                    if pidfiles:
+                        break
+                if not pidfiles:
+                    logger.warning(
+                        "Reverse SSH tunnel not started, relay port %s, local port %s",
+                        data["port"],
+                        remoteport,
+                    )
+                for f in pidfiles:
                     pidnumber = ""
                     try:
                         pidnumber = f.split("\\")[-1][:-4]
                     except BaseException:
                         pass
+                    logger.info(
+                        "Reverse SSH tunnel started, relay port %s, local port %s, PID %s",
+                        data["port"],
+                        remoteport,
+                        pidnumber,
+                    )
                     if "persistence" in data and data["persistence"].lower() != "no":
                         os.remove(f)
                         msg = (
                             "Creating reverse ssh tunnel [persistence: yes PID : %s]\nscript : %s"
-                            % (pidnumber, str(dd))
+                            % (pidnumber, cmd1)
                         )
                     else:
                         msg = (
                             "Creating reverse ssh tunnel [persistence: no PID : %s]\nscript :%s"
-                            % (pidnumber, str(dd))
+                            % (pidnumber, cmd1)
                         )
                     objectxmpp.xmpplog(
                         msg,
@@ -505,14 +526,13 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     data["persistence"] = "no"
                 if "persistence" in data and data["persistence"].lower() != "no":
                     if data["persistence"] in objectxmpp.reversesshmanage:
-                        logger.info(
-                            "Closing reverse ssh tunnel %s"
-                            % str(objectxmpp.reversesshmanage[data["persistence"]])
+                        logger.debug(
+                            "Closing the previous reverse SSH tunnel, PID %s",
+                            objectxmpp.reversesshmanage[data["persistence"]],
                         )
                         cmd = "kill -9 %s" % str(
                             objectxmpp.reversesshmanage[data["persistence"]]
                         )
-                        logger.info(cmd)
                         utils.simplecommandstr(cmd)
                         objectxmpp.xmpplog(
                             "Closing reverse ssh tunnel %s"
@@ -535,7 +555,12 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 else:
                     objectxmpp.reversesshmanage["other"] = str(result.pid)
                     data["persistence"] = "no"
-                logger.info("creation reverse ssh pid = %s" % str(result.pid))
+                logger.info(
+                    "Reverse SSH tunnel started, relay port %s, local port %s, PID %s",
+                    data["port"],
+                    remoteport,
+                    result.pid,
+                )
                 objectxmpp.xmpplog(
                     "Creating reverse ssh tunnel [PID : %s]" % str(result.pid),
                     type="noset",
@@ -551,7 +576,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     touser="",
                 )
             else:
-                logger.warning("os not supported in plugin%s" % sys.platform)
+                logger.error(
+                    "Reverse SSH tunnel not created, operating system %s is not supported",
+                    sys.platform,
+                )
         elif data["options"] == "stopreversessh":
             if sys.platform.startswith("win"):
                 # voir cela powershell.exe "Stop-Process -Force
@@ -569,7 +597,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         continue
                     pid = utils.file_get_contents(f).strip(" \n\r\t")
                     cmd = "taskkill /F /PID %s" % str(pid)
-                    logger.info(cmd)
+                    logger.debug("Closing the reverse SSH tunnel, PID %s", pid)
                     utils.simplecommand(cmd)
                     os.remove(f)
             else:

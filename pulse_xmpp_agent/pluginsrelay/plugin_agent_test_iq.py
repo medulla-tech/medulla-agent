@@ -20,7 +20,7 @@ import types
 
 logger = logging.getLogger()
 DEBUGPULSEPLUGIN = 25
-plugin = {"VERSION": "1.2", "NAME": "agent_test_iq", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "1.3", "NAME": "agent_test_iq", "TYPE": "relayserver"}  # fmt: skip
 
 # plugin test
 # Ce plugin agent_test_iq sur ars est appelé par console mmc.
@@ -39,14 +39,10 @@ plugin = {"VERSION": "1.2", "NAME": "agent_test_iq", "TYPE": "relayserver"}  # f
 
 def action(xmppobject, action, sessionid, data, msg, dataobj):
     try:
-        logger.debug("=====================================================")
-        logger.error("call %s from %s" % (plugin, msg["from"]))
-        logger.debug("=====================================================")
         msgq = {"to": str(msg["to"]), "from": str(msg["from"])}
 
         logger.info("PLUGIN TEST RESTART INITIALISATION %s " % msgq)
         compteurcallplugin = getattr(xmppobject, "num_call%s" % action)
-        logger.debug("compteurcallplugin = %s" % compteurcallplugin)
         if compteurcallplugin == 0:
             # add fonction
             logger.debug("creation fonction process_connection_ssl")

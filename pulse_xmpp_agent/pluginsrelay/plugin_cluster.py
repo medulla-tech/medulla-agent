@@ -7,7 +7,7 @@ import logging
 logger = logging.getLogger()
 
 DEBUGPULSEPLUGIN = 25
-plugin = {"VERSION": "1.14", "NAME": "cluster", "VERSIONAGENT": "2.0.0", "TYPE": "relayserver", "DESC": "update list ARS cluster"}  # fmt: skip
+plugin = {"VERSION": "1.15", "NAME": "cluster", "VERSIONAGENT": "2.0.0", "TYPE": "relayserver", "DESC": "update list ARS cluster"}  # fmt: skip
 
 
 def refreshremotears(objectxmpp, action, sessionid):
@@ -37,9 +37,6 @@ def refreshremotears(objectxmpp, action, sessionid):
 
 
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s session id %s" % (plugin, message["from"], sessionid))
-    logger.debug("###################################################")
     logger.debug(json.dumps(data, indent=4))
     if "subaction" in data:
         if data["subaction"] == "startmmc":

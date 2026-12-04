@@ -86,7 +86,6 @@ class process_serverPipe:
                 level=tglevellog, format=format, filename=tglogfile, filemode="a"
             )
         self.logger = logging.getLogger()
-        self.logger.debug(" INITIALISATION SERVER PIPE")
 
         tg = confParameter(optstypemachine)
         self.eventkillpipe = eventkillpipe
@@ -99,7 +98,6 @@ class process_serverPipe:
             )
             pid = os.getpid()
             while not self.eventkillpipe.wait(1):
-                self.logger.debug("Waiting for interface informations")
                 try:
                     self.pipe_handle = win32pipe.CreateNamedPipe(
                         r"\\.\pipe\interfacechang",
@@ -112,11 +110,13 @@ class process_serverPipe:
                         None,
                     )
                     win32pipe.ConnectNamedPipe(self.pipe_handle, None)
-                    self.logger.debug(f"Waiting event network change pid {pid}")
                     data = win32file.ReadFile(self.pipe_handle, 4096)
                 except Exception as e:
-                    self.logger.error(f"read input from Pipenammed error {str(e)}")
-                    self.logger.warning(f"pid server pipe process is {pid}")
+                    self.logger.error(
+                        "Failed to read the network change named pipe: %s, PID %s",
+                        e,
+                        pid,
+                    )
                     continue
                 finally:
                     self.pipe_handle.Close()
@@ -126,14 +126,15 @@ class process_serverPipe:
                         payload = payload.decode("utf-8", "ignore")
                     payload = payload.strip("\x00\r\n ")
                     if payload == "terminate":
-                        self.logger.debug("Terminate event network listen Server")
+                        self.logger.debug(
+                            "Network change watcher received a terminate request"
+                        )
                     elif payload:
                         try:
-                            self.logger.debug(f"_____________{payload}")
                             self.queue_recv_tcp_to_xmpp.put(payload)
                         except Exception as e:
                             self.logger.warning(
-                                f"read input from Pipe nammed error {str(e)}"
+                                "Network change event not queued for the agent: %s", e
                             )
 
 
@@ -186,7 +187,6 @@ class process_tcp_serveur:
                 level=tglevellog, format=format, filename=tglogfile, filemode="a"
             )
         self.logger = logging.getLogger()
-        self.logger.debug("Initialisation of the Kiosk server")
 
         tg = confParameter(optstypemachine)
 
@@ -207,49 +207,57 @@ class process_tcp_serveur:
         server_address = ("localhost", self.port)
         for _ in range(20):
             try:
-                self.logger.debug(f"Binding to kiosk server {server_address}")
                 self.sock.bind(server_address)
                 break
             except Exception as e:
-                self.logger.error(f"bind adress {str(e)}")
+                self.logger.error(
+                    "Kiosk server cannot bind to %s, retry in 40 s: %s",
+                    server_address,
+                    e,
+                )
                 time.sleep(40)
         # Listen for incoming connections
         self.sock.listen(5)
-        self.logger.debug("_____________ START SERVER KIOSK ______________")
         pid = os.getpid()
+        self.logger.debug(
+            "Kiosk server listening on %s, PID %s", server_address, pid
+        )
         while not self.eventkill.wait(1):
-            self.logger.debug(f"The process of the KIOSK server is {pid}")
             try:
                 rr, rw, err = select.select([self.sock], [], [self.sock], 7)
             except Exception as e:
-                self.logger.error(f"kiosk server : {str(e)}")
+                self.logger.error("Kiosk server socket failed, server stopped: %s", e)
                 # self.sock.shutdown(2)    # 0 = done receiving, 1 = done
                 # sending, 2 = both
                 self.sock.close()
                 # connection error event here, maybe reconnect
-                self.logger.error("Quit connection kiosk")
                 break
             except KeyboardInterrupt:
-                self.logger.error("The KIOSK server has been interupted by CTRL+C")
+                self.logger.debug("Kiosk server interrupted from the keyboard")
                 break
             if self.sock in rr:
                 try:
                     clientsocket, client_address = self.sock.accept()
                 except Exception as e:
+                    self.logger.error(
+                        "Kiosk server cannot accept a connection, server stopped: %s", e
+                    )
                     break
                 if client_address[0] == "127.0.0.1":
-                    self.logger.debug("creation thread")
                     client_handler = threading.Thread(
                         target=self.handle_client_connection, args=(clientsocket,)
                     ).start()
                 else:
-                    self.logger.info(f"Connection refused from : {client_address}")
+                    self.logger.warning(
+                        "Kiosk server refused a connection from %s, only local connections are allowed",
+                        client_address[0],
+                    )
                     clientsocket.close()
             if self.sock in err:
                 self.sock.close()
-                self.logger.error("Quit connection kiosk")
+                self.logger.error("Kiosk server socket is in error, server stopped")
                 break
-        self.logger.info("QUIT process tcp serveur")
+        self.logger.debug("Kiosk server stopped")
         self.sock.close()
 
     def handle_client_connection(self, client_socket):
@@ -269,8 +277,7 @@ class process_tcp_serveur:
                 msg = str(recv_msg_from_kiosk.decode("utf-8", "ignore"))
                 self.queue_recv_tcp_to_xmpp.put(msg)
         except Exception as e:
-            self.logger.error(f"message to kiosk server : {str(e)}")
-            self.logger.error("\n%s" % (traceback.format_exc()))
+            self.logger.exception("Failed to read a message sent to the kiosk server")
         finally:
             client_socket.close()
 
@@ -340,21 +347,17 @@ class manage_kiosk_message:
         self.queue_in.put(msg)
 
     def manage_event_kiosk(self):
-        self.logger.debug("loop event wait start")
         while self.running:
             try:
                 event = self.queue_in.get(5)
-                self.logger.debug("Loop event wait start")
                 if event == self.key_quit:
-                    self.logger.debug("Quit server manage event kiosk")
+                    self.logger.debug("Kiosk event loop stopped")
                     break
                 self.handle_client_connection(event)
             except Queue.Empty:
-                self.logger.debug("The loop is empty")
+                pass
             except KeyboardInterrupt:
                 pass
-            finally:
-                self.logger.debug("loop event wait stop")
 
     def test_type(self, value):
         if isinstance(value, (bool, int, float)):
@@ -388,7 +391,6 @@ class manage_kiosk_message:
     def handle_client_connection(self, recv_msg_from_kiosk):
         substitute_recv = ""
         try:
-            self.logger.debug(f"Received {recv_msg_from_kiosk}")
             datasend = {
                 "action": "resultkiosk",
                 "sessionid": getRandomName(6, "kioskGrub"),
@@ -406,15 +408,18 @@ class manage_kiosk_message:
             try:
                 _result = json.loads(minifyjsonstringrecv(msg))
                 result = self.runjson(_result)
-                self.logger.debug(
-                    "__Event network or kiosk %s" % json.dumps(result, indent=4)
-                )
+                if self.logger.isEnabledFor(logging.DEBUG):
+                    self.logger.debug(
+                        "Network or kiosk event received:\n%s",
+                        json.dumps(result, indent=4, sort_keys=True),
+                    )
             except ValueError as e:
-                self.logger.error(f"Message socket is not json correct : {str(e)}")
+                self.logger.error(
+                    "Network or kiosk event ignored, invalid JSON: %s", e
+                )
                 return
             try:
                 if "interface" in result:
-                    self.logger.debug("RECV NETWORK INTERFACE")
 
                     BOOLFILECOMPLETREGISTRATION = os.path.join(
                         os.path.dirname(os.path.realpath(__file__)),
@@ -429,8 +434,8 @@ class manage_kiosk_message:
                     if self.objectxmpp.config.alwaysnetreconf:
                         # politique reconfiguration sur chaque changement de
                         # network.
-                        self.logger.warning(
-                            "No network interface can replace the previous one. Agent reconfiguration needed to resume the service."
+                        self.logger.info(
+                            "Network change detected, agent reconfiguration started (alwaysnetreconf is set)"
                         )
                         self.objectxmpp.networkMonitor()
                         return
@@ -447,16 +452,11 @@ class manage_kiosk_message:
                             self.objectxmpp.config.Server, self.objectxmpp.config.Port
                         )
                     if self.objectxmpp.config.ipxmpp in result["removedinterface"]:
-                        self.logger.info(
-                            f"The IP address used to contact the XMPP Server is: {self.objectxmpp.config.ipxmpp}"
+                        self.logger.warning(
+                            "Network interface %s used to reach the XMPP server was removed",
+                            self.objectxmpp.config.ipxmpp,
                         )
-                        self.logger.info(
-                            "__DETECT SUPP INTERFACE USED FOR CONNECTION AGENT MACHINE TO EJABBERD__"
-                        )
-                        logmsg = (
-                            "The new network interface can replace the previous one. "
-                            "The service will resume after restarting the agent"
-                        )
+                        logmsg = "Another network interface reaches the XMPP server, agent restarting"
                         if is_connectedServer(
                             self.objectxmpp.ipconnection, self.objectxmpp.config.Port
                         ):
@@ -478,30 +478,27 @@ class manage_kiosk_message:
                                 self.objectxmpp.restartBot()
                             else:
                                 self.logger.warning(
-                                    "No network interface can replace the previous one. "
-                                    "Agent reconfiguration needed to resume the service."
+                                    "No network interface reaches the XMPP server, agent reconfiguration started"
                                 )
                                 self.objectxmpp.networkMonitor()
                     elif len(result["interface"]) < 2:
                         # il y a seulement l'interface 127.0.0.1
                         # dans ce cas on refait la total.
                         self.logger.warning(
-                            "The new uniq network interface. "
-                            "Agent reconfiguration needed to resume the service."
+                            "Only one network interface left, agent reconfiguration started"
                         )
                         self.objectxmpp.networkMonitor()
                     else:
-                        self.logger.warning(
-                            "The new network interface is directly usable. Nothing to do"
+                        self.logger.debug(
+                            "Network change does not affect the XMPP connection"
                         )
                         self.objectxmpp.md5reseau = refreshfingerprint()
                         self.objectxmpp.update_plugin()
                     return
             except Exception as e:
-                self.logger.error(f"{str(e)}")
+                self.logger.exception("Failed to handle a network change event")
                 return
             # Manage message from tcp connection
-            self.logger.debug("RECV FROM TCP/IP CLIENT")
             if "uuid" in result:
                 datasend["data"]["uuid"] = result["uuid"]
             if "utcdatetime" in result:
@@ -546,9 +543,11 @@ class manage_kiosk_message:
                         )
                         if "type" in result:
                             if result["type"] == "info":
-                                self.logger.info(result["message"])
+                                self.logger.info("Kiosk reports: %s", result["message"])
                             elif result["type"] == "warning":
-                                self.logger.warning(result["message"])
+                                self.logger.warning(
+                                    "Kiosk reports: %s", result["message"]
+                                )
                 elif result["action"] == "notifysyncthing":
                     datasend["action"] = "notifysyncthing"
                     datasend["sessionid"] = getRandomName(6, "syncthing")
@@ -556,12 +555,11 @@ class manage_kiosk_message:
                 else:
                     # bad action
                     logging.getLogger().warning(
-                        "this action is not taken "
-                        "into account : %s" % result["action"]
+                        "Unknown action %s received from the kiosk, ignored",
+                        result["action"],
                     )
                     return
                 if substitute_recv:
-                    logging.getLogger().debug(f"send to {substitute_recv} ")
                     self.objectxmpp.send_message(
                         mbody=json.dumps(datasend), mto=substitute_recv, mtype="chat"
                     )
@@ -569,5 +567,4 @@ class manage_kiosk_message:
                     # Call plugin on master
                     self.objectxmpp.send_message_to_master(datasend)
         except Exception as e:
-            logging.getLogger().error(f"message to kiosk server : {str(e)}")
-            logging.getLogger().error("\n%s" % (traceback.format_exc()))
+            logging.getLogger().exception("Failed to handle a network or kiosk event")

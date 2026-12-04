@@ -7,16 +7,13 @@ import os
 import json
 from lib.utils import set_logging_level
 
-plugin = {"VERSION": "1.1", "NAME": "enable_rescue", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.2", "NAME": "enable_rescue", "TYPE": "all"}  # fmt: skip
 
 logger = logging.getLogger()
 
 
 @set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug(f'call {plugin} from {message["from"]}')
-    logger.debug("###################################################")
     namefilebool = os.path.join(
         os.path.dirname(os.path.realpath(__file__)),
         "..",
@@ -25,7 +22,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
     file = open(namefilebool, "w")
     file.close()
     msg = "QA : Enabling rescue agent"
-    logger.debug(msg)
+    logger.info("Rescue agent enabled by a quick action")
     objectxmpp.xmpplog(
         msg,
         type="Master",

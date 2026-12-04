@@ -34,7 +34,7 @@ AGENT_VERSION="5.6.6"
 PYTHON_VERSION="3.11"
 PYTHON_VERSION_FULL="3.11.9"
 GLPI_AGENT_VERSION="1.20"
-KIOSK_VERSION="2.1.5"
+KIOSK_VERSION="2.1.7"
 # PyQt6 pinné (PyQt6 ET PyQt6-Qt6 à la MÊME version, sinon ABI mismatch au
 # runtime), aligné sur les installeurs win/linux.
 PYQT6_VERSION="6.6.1"
@@ -227,8 +227,13 @@ SETUPEOF
     # -- 4. Configuration (hidden) --
     mkdir -p "${DMG_STAGING}/.config"
     for ini in agentconf.ini agentconf.ini.tpl inventory.ini manage_scheduler_machine.ini \
-               start_machine.ini startupdate.ini updatebackupclient.ini am___server_tcpip.ini; do
+               start_machine.ini startupdate.ini am___server_tcpip.ini; do
         [ -f "${CONFIG_DIR}/${ini}" ] && cp "${CONFIG_DIR}/${ini}" "${DMG_STAGING}/.config/"
+    done
+    # The other plugins of the template only exist on Windows
+    for conffile in agentconf.ini agentconf.ini.tpl; do
+        [ -f "${DMG_STAGING}/.config/${conffile}" ] && \
+            sed -i'' "s/^pluginlist =.*/pluginlist = inventory, manage_scheduler_machine/" "${DMG_STAGING}/.config/${conffile}"
     done
     # Override server in agentconf.ini if provided
     if [ -n "$CONF_SERVER" ] && [ -f "${DMG_STAGING}/.config/agentconf.ini" ]; then

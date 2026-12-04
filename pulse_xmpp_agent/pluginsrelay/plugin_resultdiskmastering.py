@@ -12,16 +12,12 @@ import shutil
 
 from lib.utils import simplecommand
 
-plugin = {"VERSION": "0.1", "NAME": "resultdiskmastering", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "0.2", "NAME": "resultdiskmastering", "TYPE": "relayserver"}  # fmt: skip
 
 logger = logging.getLogger()
 
 
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s session id %s" % (plugin, message["from"], sessionid))
-    logger.debug("###################################################")
-
     if "subaction" in data:
 
         if data["subaction"] == "create_master":

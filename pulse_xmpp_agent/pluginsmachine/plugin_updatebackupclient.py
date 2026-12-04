@@ -14,7 +14,7 @@ URBACKUP_VERSION = "2.5.25"
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.7", "NAME": "updatebackupclient", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.8", "NAME": "updatebackupclient", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -22,9 +22,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
         return
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
     try:
         # Do not proceed if backup_enabled is not set to 1
         if hasattr(xmppobject.config, "backup_enabled"):
@@ -35,7 +32,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                     updatebackupclient(xmppobject)
                     backupclientsettings(xmppobject)
     except Exception:
-        pass
+        logger.exception("UrBackup client update failed")
 
 
 def checkurbackupversion():
@@ -52,7 +49,7 @@ def checkurbackupversion():
 
 
 def updatebackupclient(xmppobject):
-    logger.info("Updating UrBackup client to version %s" % URBACKUP_VERSION)
+    logger.info("Updating UrBackup client to version %s", URBACKUP_VERSION)
 
     windows_tempdir = os.path.join("c:\\", "Windows", "Temp")
     install_tempdir = tempfile.mkdtemp(dir=windows_tempdir)
@@ -63,13 +60,12 @@ def updatebackupclient(xmppobject):
             xmppobject.config.update_server,
             filename,
         )
-        logger.debug("Downloading %s" % dl_url)
+        logger.debug("Downloading UrBackup client installer %s", dl_url)
         result, txtmsg = utils.downloadfile(
             dl_url, os.path.join(install_tempdir, filename)
         ).downloadurl()
         if result:
             # Download success
-            logger.info("%s" % txtmsg)
             current_dir = os.getcwd()
             os.chdir(install_tempdir)
             install_options = "/S"
@@ -78,30 +74,25 @@ def updatebackupclient(xmppobject):
             cmd = "%s %s" % (filename, install_options)
             cmd_result = utils.simplecommand(cmd)
             if cmd_result["code"] == 0:
-                logger.info(
-                    "%s installed successfully to version %s"
-                    % (filename, URBACKUP_VERSION)
-                )
+                logger.info("UrBackup client %s installed", URBACKUP_VERSION)
             else:
                 logger.error(
-                    "Error installing %s: %s" % (filename, cmd_result["result"])
+                    "UrBackup client installation with %s failed: %s",
+                    filename,
+                    cmd_result["result"],
                 )
         else:
             # Download error
-            logger.error("%s" % txtmsg)
+            logger.error("UrBackup client installer download failed: %s", txtmsg)
 
 
 def backupclientsettings(xmppobject):
-    logger.info("Configuring UrBackup client settings")
-
     hostname = socket.gethostname()
     urbackup_dir = os.path.join("c:\\", "progra~1", "UrBackup")
-    logger.debug("Urbackup urbackup_dir: %s" % urbackup_dir)
 
     if sys.platform.startswith("win"):
         filename = os.path.join("%s" % urbackup_dir, "UrBackupClient_cmd.exe")
         if os.path.exists(filename):
-            logger.debug("Urbackup filename: %s" % filename)
             os.chdir(urbackup_dir)
             cmd = (
                 '"%s" set-settings -k  internet_mode_enabled -v true --server-url "%s" --name "%s" --authkey "%s" -k internet_image_backups -v false -k internet_full_file_backups -v true'
@@ -112,14 +103,19 @@ def backupclientsettings(xmppobject):
                     xmppobject.config.authkey,
                 )
             )
-            logger.debug("Urbackup cmd: %s" % cmd)
+            logger.debug(
+                "Applying UrBackup client settings for server %s",
+                xmppobject.config.backup_server,
+            )
             cmd_result = utils.simplecommand(cmd)
             if cmd_result["code"] == 0:
-                logger.info("Settings successfully applied to client %s" % (hostname))
+                logger.info("UrBackup client settings applied for %s", hostname)
             else:
                 logger.error(
-                    "Error applying settings: %s in %s"
-                    % (filename, cmd_result["result"])
+                    "Applying UrBackup client settings failed: %s",
+                    cmd_result["result"],
                 )
         else:
-            logger.error("Urbackup filename %s does not exist" % filename)
+            logger.error(
+                "UrBackup client settings not applied: %s does not exist", filename
+            )

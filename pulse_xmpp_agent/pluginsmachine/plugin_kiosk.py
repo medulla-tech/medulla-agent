@@ -13,15 +13,11 @@ from lib.utils import set_logging_level
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.36", "NAME": "kiosk", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.37", "NAME": "kiosk", "TYPE": "machine"}  # fmt: skip
 
 
 @set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("=====================================================")
-    logger.debug(plugin)
-    logger.debug("=====================================================")
-
     datasend = {
         "action": "result%s" % plugin["NAME"],
         "data": {"subaction": "test"},
@@ -37,11 +33,15 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             )
 
         elif data["subaction"] == "initialisation_kiosk":
-            logger.info("send initialization datas to kiosk")
             # When the data are initialized for the kiosk, the launchers founded
             # are added for each package. If the package has no launcher, the
             # Lunch button is removed for this package
             data["data"] = associate_launchers_to_datas(data["data"])
+            logger.debug(
+                "Sending %s packages to the kiosk:%s",
+                len(data["data"]),
+                "".join(f"\n    {line}" for line in packages_summary(data["data"])),
+            )
             tosend = {"action": "packages", "packages_list": data["data"]}
             strjson = json.dumps(tosend)
             send_kiosk_data(
@@ -53,7 +53,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             )
             pass
         elif data["subaction"] == "profiles_updated":
-            logger.info("send updated profiles to kiosk")
+            logger.debug("Sending the updated profiles to the kiosk")
 
             if "packages_list" in data:
                 data["data"] = associate_launchers_to_datas(data["packages_list"])
@@ -70,7 +70,9 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         elif data["subaction"] == "update_launcher":
             data["data"]["action"] = "update_launcher"
             if data["data"]["uuid"] != "" or data["data"]["launcher"] != "":
-                logger.info("Update the launcher %s" % data["data"]["launcher"])
+                logger.debug(
+                    "Updating the kiosk launcher to %s", data["data"]["launcher"]
+                )
                 kioskdb = manageskioskdb()
                 old_launcher = kioskdb.get_cmd_launch(data["data"]["uuid"])
                 if old_launcher != data["data"]["launcher"]:
@@ -100,7 +102,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         else:
             pass
     except Exception as e:
-        logger.error("\n%s" % (traceback.format_exc()))
+        logger.exception("Kiosk plugin failed")
         dataerreur["ret"] = -255
         dataerreur["data"]["msg"] = "plugin kiosk error on machine %s [%s]" % (
             objectxmpp.boundjid.bare,
@@ -130,13 +132,11 @@ def send_kiosk_data(
         try:
             sock.sendall(datastrdata.encode("ascii"))
             data = sock.recv(2048)
-            print('received "%s"' % data)
             objectxmpp.kiosk_presence == "True"
         except Exception as e:
             dataerror["ret"] = -255
             if not "Errno 111" in str(e):
-                logger.error("\n%s" % (traceback.format_exc()))
-                logger.error("Kiosk [%s]" % str(e))
+                logger.exception("Sending data to the kiosk failed")
                 dataerror["data"]["msg"] = "plugin kiosk error on machine %s : [%s]" % (
                     objectxmpp.boundjid.bare,
                     str(e),
@@ -147,7 +147,7 @@ def send_kiosk_data(
                 objectxmpp.kiosk_presence = "False"
 
             else:
-                logger.warning("Kiosk is not listen: verify presence kiosk")
+                logger.warning("Kiosk is not listening on port %s", port)
                 msg = (
                     "Kiosk is not listen on machine %s : [%s]\nverrify presence kiosk"
                     % (objectxmpp.boundjid.bare, str(e))
@@ -164,12 +164,23 @@ def send_kiosk_data(
                     )
                     objectxmpp.kiosk_presence = "False"
     except Exception as e:
-        logger.error("Socket to kiosk can't be established")
+        logger.warning("Kiosk is not reachable on port %s: %s", port, e)
         if objectxmpp is not None:
             objectxmpp.kiosk_presence = "False"
 
     finally:
         sock.close()
+
+
+def packages_summary(packages):
+    """One log line per package sent to the kiosk, limited to what the user sees."""
+    keys = ("name", "version", "action", "installed", "update", "right")
+    lines = []
+    for package in packages:
+        if isinstance(package, dict):
+            package = {key: package[key] for key in keys if key in package}
+        lines.append(json.dumps(package, default=str, ensure_ascii=False))
+    return lines
 
 
 def associate_launchers_to_datas(data):

@@ -8,25 +8,19 @@ import time
 
 import os
 
-plugin = {"VERSION": "2.2", "NAME": "enddeploy", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "2.3", "NAME": "enddeploy", "TYPE": "all"}  # fmt: skip
 
 logger = logging.getLogger()
 
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logging.getLogger().debug("###################################################")
-    logging.getLogger().debug(
-        f'call {plugin} from {message["from"]} session id {sessionid}'
-    )
-    logging.getLogger().debug("###################################################")
     if objectxmpp.config.agenttype in ["relayserver"]:
         try:
             objectxmpp.mutexslotquickactioncount.acquire()
             # Convention 1 ban
             pathfile = utils._path_packagequickaction()
             filedeploy = [x for x in os.listdir(pathfile) if x.endswith("QDeploy")]
-            logging.getLogger().debug(f"filedeploy {filedeploy}")
             # Remove all pool files
             for filledeployement in filedeploy:
                 tabfile = filledeployement.split("@_@_@")
@@ -58,7 +52,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         )
                         break
                 except BaseException:
-                    pass
+                    logger.exception(
+                        "Failed to remove deployment %s from the quick deployment queue",
+                        sessionid,
+                    )
         finally:
             objectxmpp.mutexslotquickactioncount.release()
 
@@ -79,8 +76,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     ]
                     if "ssh" in parameterconnection[6]:
                         processus = parameterconnection[6].split("/")[0]
-                        logger.debug(
-                            f'Stopping file transfer {datesession["packagefile"]} [package {datesession["name"]}] to machine {datesession["jidmachine"].split("/")[1]}'
+                        logger.info(
+                            "Deployment %s cancelled, transfer of package %s to machine %s stopped",
+                            sessionid,
+                            datesession["name"],
+                            datesession["jidmachine"].split("/")[1],
                         )
                         objectxmpp.xmpplog(
                             f'Stopping file transfer {datesession["packagefile"]} [package {datesession["name"]}] to machine {datesession["jidmachine"].split("/")[1]}',
@@ -101,7 +101,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         )
                         if result1["code"] != 0:
                             logger.error(
-                                f'the process {processus} closed with the status {str(result1["result"])}'
+                                "Failed to stop the transfer process of deployment %s: %s, PID %s",
+                                sessionid,
+                                result1["result"],
+                                processus,
                             )
         # add session id pour clear interdiction apres un certain momment
         objectxmpp.banterminate[sessionid] = time.time()

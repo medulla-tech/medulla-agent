@@ -147,7 +147,8 @@ class iq_value:
             self.contrainte_cle = self.contraintes_val[contrainte.lower()]
         else:
             logger.warning(
-                "iq_value : contrainte pas definie, on ignore la contrainte impose."
+                "Unknown key constraint %s for the IQ value store, constraint ignored",
+                contrainte,
             )
 
     def get_valeurs(self, cle):
@@ -634,13 +635,16 @@ class iq_custom_xep:
                 if sessionid
                 else getRandomName(8, pref=f"__{xmppobject.boundjid.user}__")
             )
-            logger.debug(f"sessionid {self.sessionid}")
             self.xmppobject = (
                 xmppobject if xmppobject.__class__.__name__ == "MUCBot" else None
             )
             res = to.strip().split("/")
             if len(res) != 2 or res[1] == "":
-                logger.error("Pas de ressource dans jid")
+                logger.error(
+                    "Custom IQ %s cannot be sent: JID %s has no resource",
+                    self.sessionid,
+                    to,
+                )
                 self.to = None
             else:
                 self.to = to
@@ -655,7 +659,9 @@ class iq_custom_xep:
                     elif isinstance(dict_str, (bytes)):
                         self.data = convert.encode_to_string_base64(dict_str)
             except Exception as e:
-                logger.error(f"{traceback.format_exc()}")
+                logger.exception(
+                    "Failed to encode the payload of custom IQ %s", self.sessionid
+                )
                 self.data = None
 
             if (
@@ -676,21 +682,29 @@ class iq_custom_xep:
                             child.append(itemXML)
                     self.iq["id"] = self.sessionid
                 except Exception as e:
-                    logger.error(f"{traceback.format_exc()}")
+                    logger.exception(
+                        "Failed to build custom IQ %s for %s", self.sessionid, self.to
+                    )
             else:
+                missing = []
                 if not self.data:
-                    logger.error("message nmal initialise")
+                    missing.append("payload")
                 if not self.timeout:
-                    logger.error("timeout nmal initialise")
+                    missing.append("timeout")
                 if not self.sessionid:
-                    logger.error("sessionid nmal initialise")
+                    missing.append("session id")
                 if not self.xmppobject:
-                    logger.error("xmppobject nmal initialise")
+                    missing.append("XMPP object")
                 if not self.to:
-                    logger.error("to nmal initialise")
+                    missing.append("recipient")
+                logger.error(
+                    "Custom IQ for %s cannot be built: missing %s",
+                    to,
+                    ", ".join(missing),
+                )
 
         except Exception as e:
-            logger.error(f"{traceback.format_exc()}")
+            logger.exception("Failed to prepare a custom IQ for %s", to)
 
     def iq_send(self):
         if not self.iq:
@@ -714,7 +728,9 @@ class iq_custom_xep:
         return self.result_iq
 
     def on_response(self, reponse_iq):
-        logger.debug(f'on_response iq id {reponse_iq["iq"]} from {reponse_iq["from"]}')
+        logger.debug(
+            "Custom IQ %s answered by %s", reponse_iq["id"], reponse_iq["from"]
+        )
         self.result_iq = {"error": "on_response"}
         try:
             self.reponse_iq = reponse_iq
@@ -727,19 +743,36 @@ class iq_custom_xep:
                             if z.tag.endswith("text"):
                                 if z.text:
                                     texterror = f"IQ Messsage is {z.text}"
-                                    logger.error(texterror)
+                                    logger.error(
+                                        "Custom IQ %s to %s returned an error: %s",
+                                        reponse_iq["id"],
+                                        reponse_iq["from"],
+                                        z.text,
+                                    )
                             elif z.tag.endswith("service-unavailable"):
                                 actionerror = f'service-unavailable, Verify presense agent {reponse_iq["from"]} (user and resourse]'
-                                logger.error(actionerror)
+                                logger.error(
+                                    "Custom IQ %s failed: agent %s is unavailable, check its user and resource",
+                                    reponse_iq["id"],
+                                    reponse_iq["from"],
+                                )
                             elif z.tag.endswith("remote-server-not-found"):
                                 actionerror = f'remote-server-not-found, Verify domaine jid agent {reponse_iq["from"]}'
-                                logger.error(actionerror)
+                                logger.error(
+                                    "Custom IQ %s failed: XMPP server of %s not found, check the domain of the JID",
+                                    reponse_iq["id"],
+                                    reponse_iq["from"],
+                                )
                             elif z.tag.endswith("undefined-condition"):
                                 actionerror = (
                                     "condition d'erreur pas définie dans le protocole XMPP iq xml iq \n verify jornal ejabberd for analyse %s"
                                     % reponse_iq.xml
                                 )
-                                logger.error(actionerror)
+                                logger.error(
+                                    "Custom IQ %s to %s failed with an undefined XMPP error, see the ejabberd log",
+                                    reponse_iq["id"],
+                                    reponse_iq["from"],
+                                )
 
                 self.result_iq = {
                     "error": f'IQ error id [{reponse_iq["id"]}] to [{reponse_iq["to"]}] ({texterror}) : {actionerror}'
@@ -748,7 +781,6 @@ class iq_custom_xep:
                 return
             elif reponse_iq["type"] == "result":
                 # traitement du result
-                logger.debug("traitement de iq get custom_xep")
                 for child in reponse_iq.xml:
                     if child.tag.endswith("query"):
                         # select data element query
@@ -759,9 +791,11 @@ class iq_custom_xep:
                                 self.result_iq = convert.decode_base64_to_string_(data)
                                 return self.result_iq
                             except Exception as e:
-                                logger.error(f"on_response custom_xep : {str(e)}")
-                                logger.error("\n%s" % (traceback.format_exc()))
-                                logger.error(f"xml reponse : {str(e)} ")
+                                logger.exception(
+                                    "Failed to decode the answer to custom IQ %s from %s",
+                                    reponse_iq["id"],
+                                    reponse_iq["from"],
+                                )
                                 return {"err": "erreur decodage iq"}
             else:
                 self.result_iq = {"error": f'type iq [{reponse_iq["type"]}] '}
@@ -775,7 +809,9 @@ class iq_custom_xep:
     def on_timeout(self, reponse_iq):
         self.reponse_iq = reponse_iq
         er = f'IQ type get id [{reponse_iq["id"]}] to [{reponse_iq["to"]}] in Timeout'
-        logger.error(er)
+        logger.error(
+            "Custom IQ %s to %s timed out", reponse_iq["id"], reponse_iq["to"]
+        )
         self.result_iq = {"error": er}
         self.fin = True
 

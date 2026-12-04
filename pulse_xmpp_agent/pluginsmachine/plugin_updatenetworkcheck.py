@@ -20,7 +20,7 @@ from lib.agentconffile import (
 NETWORKVERSION = "5.6.6"
 
 logger = logging.getLogger()
-plugin = {"VERSION": "2.9", "NAME": "updatenetworkcheck", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "2.10", "NAME": "updatenetworkcheck", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -28,9 +28,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
         return
-    logger.debug(" PL-NETNOT ###################################################")
-    logger.debug(" PL-NETNOT call %s from %s" % (plugin, message["from"]))
-    logger.debug(" PL-NETNOT ###################################################")
     try:
         check_if_binary_ok()
         # Update if version is lower
@@ -40,7 +37,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             updatenetworkcheck(xmppobject)
             updatenetworkcheckversion(installed_version)
     except Exception:
-        pass
+        logger.exception("Medulla network notify update failed")
 
 
 def remove_old_service():
@@ -60,7 +57,6 @@ def check_if_service_is_running():
                 x.strip() for x in is_ssh_started["result"][3].split(" ") if x != ""
             ][3]
             if state == "STOPPED" or state == "RUNNING":
-                logger.debug(" PL-NETNOT The Pulse Network Notify plugin is installed.")
                 return True
         return False
 
@@ -127,11 +123,14 @@ def check_if_binary_ok():
             )
             result = utils.simplecommand(cmd)
             if result["code"] == 0:
-                logger.debug(
-                    " PL-NETNOT The Pulse Network Notify module is ready to be reinstalled."
+                logger.warning(
+                    "Medulla network notify installation is incomplete, forcing its reinstallation"
                 )
             else:
-                logger.debug(" PL-NETNOT We failed to reinitialize the registry entry.")
+                logger.error(
+                    "Medulla network notify registry version could not be reset: %s",
+                    result["result"],
+                )
 
 
 def checknetworkcheckversion():
@@ -167,8 +166,7 @@ def updatenetworkcheckversion(version):
         result = utils.simplecommand(cmd)
         if result["code"] == 0:
             logger.info(
-                " PL-NETNOT We successfully updated Medulla network notify to version %s"
-                % NETWORKVERSION
+                "Medulla network notify updated to version %s", NETWORKVERSION
             )
 
         cmdDisplay = (
@@ -188,7 +186,7 @@ def updatenetworkcheckversion(version):
 
 def updatenetworkcheck(xmppobject):
     version_info = utils.PythonVersionInfo()
-    logger.info(" PL-NETNOT Updating Network Check to version %s" % NETWORKVERSION)
+    logger.info("Updating Medulla network notify to version %s", NETWORKVERSION)
     if sys.platform.startswith("win"):
         pywintypesxxx_file = os.path.join(
             version_info.path_lib,
@@ -202,15 +200,15 @@ def updatenetworkcheck(xmppobject):
 
         filename = "networkevents.py"
         dl_url = "%s/downloads/win/%s" % (xmppobject.config.update_server, filename)
-        logger.debug(" PL-NETNOT Downloading %s" % dl_url)
+        logger.debug("Downloading Medulla network notify script from %s", dl_url)
         result, txtmsg = utils.downloadfile(
             dl_url, os.path.join(pulsedir_path, filename)
         ).downloadurl()
-        if result:
-            logger.debug(" PL-NETNOT %s" % txtmsg)
-        else:
+        if not result:
             # Download error
-            logger.error(" PL-NETNOT %s" % txtmsg)
+            logger.error(
+                "Medulla network notify script %s download failed: %s", filename, txtmsg
+            )
 
         # We stop the service
         stop_command = "sc stop medullanetnotify"
@@ -234,7 +232,6 @@ def updatenetworkcheck(xmppobject):
         ).downloadurl()
         if serviceresult:
             # Download success
-            logger.info(" PL-NETNOT %s" % servicetxtmsg)
             # Run installer
             querycmd = "sc query medullanetnotify"
             querycmd_result = utils.simplecommand(querycmd)
@@ -247,7 +244,8 @@ def updatenetworkcheck(xmppobject):
                     )
                 except IOError as error_copy:
                     logger.error(
-                        f" PL-NETNOT The error {error_copy} \n occured while copying files"
+                        "Copy of the Medulla network notify service executable failed: %s",
+                        error_copy,
                     )
 
             if querycmd_result["code"] != 0:
@@ -259,12 +257,14 @@ def updatenetworkcheck(xmppobject):
                 servicecmd_result = utils.simplecommand(servicecmd)
                 if servicecmd_result["code"] == 0:
                     logger.info(
-                        " PL-NETNOT %s installed successfully" % servicefilename
+                        "Medulla network notify service installed from %s",
+                        servicefilename,
                     )
                 else:
                     logger.error(
-                        " PL-NETNOT Error installing %s: %s"
-                        % (servicefilename, servicecmd_result["result"])
+                        "Medulla network notify service installation from %s failed: %s",
+                        servicefilename,
+                        servicecmd_result["result"],
                     )
 
             update_command = '"%s %s\\%s" update' % (
@@ -282,4 +282,8 @@ def updatenetworkcheck(xmppobject):
             utils.simplecommand(restart_command)
         else:
             # Download error
-            logger.error(" PL-NETNOT %s" % servicetxtmsg)
+            logger.error(
+                "Medulla network notify service script %s download failed: %s",
+                servicefilename,
+                servicetxtmsg,
+            )
