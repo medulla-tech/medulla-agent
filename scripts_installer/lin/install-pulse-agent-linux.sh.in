@@ -123,6 +123,18 @@ install_agent_deps_debian12() {
     perl /tmp/medulla/${GLPI_AGENT_FILENAME} --reinstall --silent --no-question --force --no-httpd
 }
 
+install_agent_deps_debian13() {
+    # Install Python 3
+    apt update
+    apt install -y python3 python3-venv python3-dev python3-setuptools python3-pip
+    # Install required packages
+    apt install -y crudini net-tools openssh-server rsync x11vnc sudo 
+    # Install GLPI Agent
+    echo "Downloading GLPI Agent ${GLPI_AGENT_VERSION} ..."
+    wget -P /tmp/medulla ${GLPI_AGENT_BASE_URL}/${GLPI_AGENT_FILENAME}
+    perl /tmp/medulla/${GLPI_AGENT_FILENAME} --reinstall --silent --no-question --force --no-httpd
+}
+
 install_agent_deps_almalinux() {
     # Enable EPEL repository (required for crudini, x11vnc, xrdp)
     dnf install -y epel-release
@@ -298,8 +310,8 @@ EOF
 
 install_agent() {
     echo "Installing Medulla XMPP agent ..."
-    python3.11 -m venv /opt/medulla
-    /opt/medulla/bin/python3.11 -m pip install ${PULSE_AGENT_FILENAME} ${AGENT_PLUGINS_FILENAME}
+    python${PY_VER} -m venv /opt/medulla
+    /opt/medulla/bin/python${PY_VER} -m pip install ${PULSE_AGENT_FILENAME} ${AGENT_PLUGINS_FILENAME}
 }
 
 install_kiosk() {
@@ -326,8 +338,8 @@ install_kiosk() {
     # IMPORTANT: pin PyQt6-Qt6 to the SAME version as PyQt6 — `PyQt6==x` alone
     # leaves PyQt6-Qt6 unpinned and pip pulls the latest Qt libs, causing an ABI
     # mismatch ("undefined symbol ... version Qt_6") at import time.
-    /opt/medulla/bin/python3.11 -m pip install "PyQt6==${PYQT6_VERSION}" "PyQt6-Qt6==${PYQT6_VERSION}"
-    /opt/medulla/bin/python3.11 -m pip install /tmp/medulla/${KIOSK_FILENAME}
+    /opt/medulla/bin/python${PY_VER} -m pip install "PyQt6==${PYQT6_VERSION}" "PyQt6-Qt6==${PYQT6_VERSION}"
+    /opt/medulla/bin/python${PY_VER} -m pip install /tmp/medulla/${KIOSK_FILENAME}
 
     # Enable the kiosk launch by the agent scheduler (scheduling_launch_kiosk).
     crudini --set /etc/pulse-xmpp-agent/scheduling_launch_kiosk.ini scheduling_launch_kiosk enable_kiosk True
@@ -340,8 +352,8 @@ install_kiosk() {
 Type=Application
 Name=Medulla Kiosk
 Comment=Open the Medulla software kiosk
-Exec=/opt/medulla/bin/python3.11 -m kiosk_interface --show
-Icon=/opt/medulla/lib/python3.11/site-packages/kiosk_interface/datas/kiosk.png
+Exec=/opt/medulla/bin/python${PY_VER} -m kiosk_interface --show
+Icon=/opt/medulla/lib/python${PY_VER}/site-packages/kiosk_interface/datas/kiosk.png
 Terminal=false
 Categories=System;Utility;
 Keywords=medulla;kiosk;software;packages;
@@ -352,8 +364,8 @@ EOF
 
 create_service () {
     echo "Creating systemd service for Medulla XMPP agent ..."
-    local PYTHON_EXE="/opt/medulla/bin/python3.11"
-    local PYTHON_DIR="/opt/medulla/lib/python3.11/site-packages"
+    local PYTHON_EXE="/opt/medulla/bin/python${PY_VER}"
+    local PYTHON_DIR="/opt/medulla/lib/python${PY_VER}/site-packages"
     if [ ! -d "/usr/lib/systemd/system/" ]; then
         mkdir -p /usr/lib/systemd/system/
     fi
@@ -400,7 +412,7 @@ configure_inventory_tag() {
 
 start_agent() {
     echo "Starting Medulla XMPP agent ..."
-    chmod +x /opt/medulla/lib/python3.11/site-packages/pulse_xmpp_agent/launcher.py
+    chmod +x /opt/medulla/lib/python${PY_VER}/site-packages/pulse_xmpp_agent/launcher.py
     [ ! -d "/var/log/pulse" ] && mkdir /var/log/pulse
 
     # Enable and start the service
@@ -429,14 +441,20 @@ fi
 
 case "$DISTRO" in
     ubuntu|zorin|linuxmint)
+        PY_VER=3.11
         install_agent_deps_ubuntu
         ;;
     debian)
         if [ "$VERSION" == "12" ]; then
+            PY_VER=3.11
             install_agent_deps_debian12
+        elif [ "$VERSION" == "13" ]; then
+            PY_VER=3.13
+            install_agent_deps_debian13
         fi
         ;;
     almalinux)
+        PY_VER=3.11
         install_agent_deps_almalinux
         ;;
 esac

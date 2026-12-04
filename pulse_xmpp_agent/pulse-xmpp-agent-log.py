@@ -27,6 +27,7 @@ from sqlalchemy.orm import sessionmaker
 import re
 from sqlalchemy.orm import declarative_base
 from lib.logcolor import add_coloring_to_emit_ansi
+from lib.xmpp_compat import connect as connect_xmpp
 import importlib
 
 logger = logging.getLogger()
@@ -237,7 +238,7 @@ class MUCBot(slixmpp.ClientXMPP):
         slixmpp.ClientXMPP.__init__(self, conf.Jid, conf.Password)
         self.engine = None
         self.config = conf
-        self.add_event_handler("register", self.register, threaded=True)
+        self.add_event_handler("register", self.register)
         self.add_event_handler("session_start", self.start)
         self.add_event_handler("message", self.message)
         self.engine = create_engine(
@@ -263,7 +264,7 @@ class MUCBot(slixmpp.ClientXMPP):
         except Exception:
             logger.error("\n%s" % (traceback.format_exc()))
 
-    def register(self, iq):
+    async def register(self, iq):
         """This function is called for automatic registration"""
         resp = self.Iq()
         resp["type"] = "set"
@@ -271,7 +272,7 @@ class MUCBot(slixmpp.ClientXMPP):
         resp["register"]["password"] = self.password
 
         try:
-            resp.send(now=True)
+            await resp.send()
             logging.info(f"Account created for {self.boundjid}!")
         except IqError as e:
             if e.iq["error"]["code"] == "409":
@@ -613,19 +614,8 @@ def doTask(opts, conf):
     xmpp.register_plugin("xep_0077")  # In-band Registration
     xmpp["xep_0077"].force_registration = True
 
-    # Connect to the XMPP server and start processing XMPP
-    # stanzas.address=(args.host, args.port)
-    if xmpp.connect(address=(conf.Server, conf.Port)):
-        # If you do not have the dnspython library installed, you will need
-        # to manually specify the name of the server if it does not match
-        # the one in the JID. For example, to use Google Talk you would
-        # need to use:
-        #
-        # if xmpp.connect(('talk.google.com', 5222)):
-        xmpp.process(block=True)
-        print("Done")
-    else:
-        print("Unable to connect.")
+    connect_xmpp(xmpp, (conf.Server, int(conf.Port)))
+    xmpp.loop.run_forever()
 
 
 if __name__ == "__main__":

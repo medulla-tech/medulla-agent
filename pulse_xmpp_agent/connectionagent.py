@@ -76,6 +76,7 @@ from optparse import OptionParser
 
 from threading import Timer
 from lib.logcolor import add_coloring_to_emit_ansi, add_coloring_to_emit_windows
+from lib.xmpp_compat import connect as connect_xmpp
 
 # Additionnal path for library and plugins
 pathbase = os.path.abspath(os.curdir)
@@ -1001,7 +1002,7 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
             logger.debug("---------------------------------------------------------------------")
             try:
                 logger.debug("connect TO ")
-                xmpp.connect(address=xmpp.address, force_starttls=None)
+                connect_xmpp(xmpp, xmpp.address)
             except Exception as e:
                 logging.error("Connection failed: %s. Retrying..." % e)
                 logging.error("Connection to: IP %s, Port %s." % (ip_server, tg.confport))

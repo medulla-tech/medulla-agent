@@ -1,8 +1,8 @@
-# SPDX-FileCopyrightText: 2016-2023 Siveo <support@siveo.net>
+# SPDX-FileCopyrightText: 2024-2026 Medulla / Natsu, http://www.medulla-tech.io
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 from setuptools import setup
-from setuptools._distutils.command.install import INSTALL_SCHEMES
+from distutils.command.install import INSTALL_SCHEMES
 
 import os
 
@@ -15,7 +15,7 @@ for scheme in list(INSTALL_SCHEMES.values()):
 setup(
     name="pulse_machine_plugins",
     version="5.6.6",
-    author="SIVEO",
+    author="MEDULLA",
     author_email="contact@medulla-tech.io",
     description="XMPP Machine agent plugins for Medulla",
     long_description=long_description,
@@ -26,7 +26,8 @@ setup(
         "pulse_xmpp_agent.descriptor_scheduler_machine",
     ],
     classifiers=[
-        "Programming Language :: Python :: 2.7",
+        "Programming Language :: Python :: 3.11",
+        "Programming Language :: Python :: 3.13",
         "License :: OSI Approved :: GNU General Public License v2 or later (GPLv2+)",
         "Operating System :: OS Independent",
     ],

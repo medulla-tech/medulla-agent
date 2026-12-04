@@ -12,6 +12,7 @@ import logging
 from lib.configuration import confParameter
 from lib.utils import ipfromdns
 from lib.logcolor import add_coloring_to_emit_ansi
+from lib.xmpp_compat import connect as connect_xmpp
 import time
 import traceback
 from optparse import OptionParser
@@ -148,7 +149,7 @@ def doTask(optsconsoledebug, optsdeamon, optfileconf):
     xmpp.config = confParameter(optfileconf)
     xmpp.address = (ipfromdns(xmpp.config.Server), int(xmpp.config.Port))
     try:
-        xmpp.connect(address=xmpp.address, force_starttls=None)
+        connect_xmpp(xmpp, xmpp.address)
     except Exception as e:
         logging.error("Connection failed: %s. Retrying..." % e)
     try:

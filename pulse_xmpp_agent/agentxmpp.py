@@ -108,6 +108,7 @@ from lib.utils import (
     vnc_set_permission,
 )
 from lib.xmppiq import dispach_iq_command
+from lib.xmpp_compat import connect as connect_xmpp
 from slixmpp import ClientXMPP, jid
 from slixmpp.exceptions import IqError, IqTimeout
 from slixmpp.xmlstream.handler import Callback, CoroutineCallback
@@ -4269,7 +4270,7 @@ class process_xmpp_agent:
             self.logger.debug("|----- CONNECTION XMPP AGENT -----|")
             self.logger.debug(r"\---------------------------------/")
             try:
-                xmpp.connect(address=xmpp.server_address)
+                connect_xmpp(xmpp, xmpp.server_address)
             except Exception as e:
                 self.logger.error("Connection failed: %s. Retrying..." % e)
             try:
