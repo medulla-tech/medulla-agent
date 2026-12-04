@@ -99,7 +99,7 @@ install_agent_deps_ubuntu() {
     # Install pip for Python 3.11
     python3.11 -m ensurepip --upgrade
     # Install required packages
-    apt install -y crudini net-tools openssh-server rsync x11vnc sudo syncthing 
+    apt install -y crudini net-tools openssh-server rsync x11vnc sudo 
     # Install GLPI Agent
     echo "Downloading GLPI Agent ${GLPI_AGENT_VERSION} ..."
     wget -P /tmp/medulla ${GLPI_AGENT_BASE_URL}/${GLPI_AGENT_FILENAME}
@@ -116,7 +116,7 @@ install_agent_deps_debian12() {
     # Install pip for Python 3.11
     python3.11 -m ensurepip --upgrade
     # Install required packages
-    apt install -y crudini net-tools openssh-server rsync x11vnc sudo syncthing 
+    apt install -y crudini net-tools openssh-server rsync x11vnc sudo 
     # Install GLPI Agent
     echo "Downloading GLPI Agent ${GLPI_AGENT_VERSION} ..."
     wget -P /tmp/medulla ${GLPI_AGENT_BASE_URL}/${GLPI_AGENT_FILENAME}
@@ -134,7 +134,7 @@ install_agent_deps_almalinux() {
     # Install pip for Python 3.11
     python3.11 -m ensurepip --upgrade
     # Install required packages
-    dnf install -y crudini wget net-tools openssh-server rsync x11vnc sudo syncthing
+    dnf install -y crudini wget net-tools openssh-server rsync x11vnc sudo
     # Install GLPI Agent
     echo "Downloading GLPI Agent ${GLPI_AGENT_VERSION} ..."
     wget -P /tmp/medulla ${GLPI_AGENT_BASE_URL}/${GLPI_AGENT_FILENAME}

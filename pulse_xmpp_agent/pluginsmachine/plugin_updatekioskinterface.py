@@ -18,11 +18,11 @@ from lib.agentconffile import (
     medullaPath,
 )
 
-KIOSKINTERFACEVERSION = "2.1.5"
+KIOSKINTERFACEVERSION = "2.1.6"
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.15", "NAME": "updatekioskinterface", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.16", "NAME": "updatekioskinterface", "TYPE": "machine"}  # fmt: skip
 
 
 @utils.set_logging_level

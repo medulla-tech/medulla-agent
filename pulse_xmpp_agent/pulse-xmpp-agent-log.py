@@ -345,14 +345,8 @@ class MUCBot(slixmpp.ClientXMPP):
             if deploysession := (
                 session.query(Deploy).filter(Deploy.sessionid == sessionid).one()
             ):
-                if (
-                    deploysession.result is None
-                    or ("wol" in jsonresult and jsonresult["wol"] == 1)
-                    or (
-                        "advanced" in jsonresult
-                        and "syncthing" in jsonresult["advanced"]
-                        and jsonresult["advanced"]["syncthing"] == 1
-                    )
+                if deploysession.result is None or (
+                    "wol" in jsonresult and jsonresult["wol"] == 1
                 ):
                     jsonbase = {
                         "infoslist": [jsonresult["descriptor"]["info"]],

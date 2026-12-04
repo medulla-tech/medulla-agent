@@ -49,8 +49,6 @@ from lib.configuration import (
 from lib.agentconffile import (
     conffilename,
     medullaPath,
-    directoryconffile,
-    pulseTempDir,
     conffilenametmp,
     rotation_file,
 )
@@ -78,7 +76,6 @@ from optparse import OptionParser
 
 from threading import Timer
 from lib.logcolor import add_coloring_to_emit_ansi, add_coloring_to_emit_windows
-from lib.syncthingapirest import syncthing, syncthingprogram, iddevice
 
 # Additionnal path for library and plugins
 pathbase = os.path.abspath(os.curdir)
@@ -185,11 +182,6 @@ class MUCBot(ClientXMPP):
         self.add_event_handler("stream_error", self.on_stream_error)
         self.add_event_handler("failed_auth", self.on_failed_auth)
         self.add_event_handler("stream_error", self.stream_error1)
-        try:
-            self.config.syncthing_on
-        except NameError:
-            self.config.syncthing_on = False
-
         # Planification d'un événement pour gérer le dépassement du délai
         self.schedule(
             "assessor_response_timeout_event",  # Nom de l'événement
@@ -197,110 +189,6 @@ class MUCBot(ClientXMPP):
             self.handle_assessor_timeout,  # Fonction appelée en cas de timeout
             repeat=False,  # L'événement ne se répète pas
         )
-
-        if self.config.syncthing_on:
-            logger.debug("We will configure syncthing")
-            self.deviceid = ""
-            if logger.level <= 10:
-                console = False
-                browser = True
-
-            if sys.platform.startswith("linux"):
-                self.fichierconfsyncthing = os.path.join(
-                    os.path.expanduser("~pulseuser"),
-                    ".config",
-                    "syncthing",
-                    "config.xml",
-                )
-            elif sys.platform.startswith("win"):
-                self.fichierconfsyncthing = os.path.join(
-                    directoryconffile(), "syncthing", "config.xml"
-                )
-
-            if sys.platform.startswith("linux") or sys.platform.startswith("darwin"):
-                tmpfile = "/tmp/confsyncting.txt"
-            else:
-                tmpfile = os.path.join(pulseTempDir(), "confsyncting.txt")
-
-            # Before reinitialisation we remove the config.xml file
-            try:
-                os.remove(self.fichierconfsyncthing)
-            except Exception:
-                pass
-            self.Ctrlsyncthingprogram = syncthingprogram(
-                agenttype=self.config.agenttype
-            )
-            self.Ctrlsyncthingprogram.restart_syncthing()
-            time.sleep(4)
-
-            if not os.path.isfile(self.fichierconfsyncthing):
-                logger.warning(
-                    "Syncthing config not found after restart: %s. Using degraded mode."
-                    % self.fichierconfsyncthing
-                )
-                informationerror = (
-                    "Syncthing config file not found: %s" % self.fichierconfsyncthing
-                )
-                confsyncthing = {
-                    "action": "resultconfsyncthing",
-                    "sessionid": getRandomName(6, "confsyncthing"),
-                    "ret": 255,
-                    "data": {"errorsyncthingconf": informationerror},
-                }
-                self.send_message(
-                    mto=self.sub_assessor, mbody=json.dumps(confsyncthing), mtype="chat"
-                )
-            else:
-                try:
-                    self.syncthing = syncthing(configfile=self.fichierconfsyncthing)
-                    if logger.level <= 10:
-                        self.syncthing.save_conf_to_file(tmpfile)
-                    else:
-                        try:
-                            os.remove(tmpfile)
-                        except Exception:
-                            pass
-                    time.sleep(1)
-                    if os.path.isfile(self.fichierconfsyncthing):
-                        try:
-                            self.deviceid = iddevice(configfile=self.fichierconfsyncthing)
-                        except Exception:
-                            pass
-
-                    logger.debug(f"device local syncthing : [{self.deviceid}]")
-
-                except KeyError as keyerror:
-                    logger.error(
-                        f"The {keyerror} key is missing in your syncthing config file"
-                    )
-                    informationerror = traceback.format_exc()
-                    logger.error("\n%s" % informationerror)
-                    confsyncthing = {
-                        "action": "resultconfsyncthing",
-                        "sessionid": getRandomName(6, "confsyncthing"),
-                        "ret": 255,
-                        "data": {"errorsyncthingconf": informationerror},
-                    }
-                    self.send_message(
-                        mto=self.sub_assessor, mbody=json.dumps(confsyncthing), mtype="chat"
-                    )
-
-                except Exception as e:
-                    logger.error(
-                        f"The initialisation of syncthing failed. We got the error {str(e)}"
-                    )
-                    informationerror = traceback.format_exc()
-                    logger.error("\n%s" % informationerror)
-                    logger.error("Syncthing is not functionnal. Using the degraded mode")
-                    confsyncthing = {
-                        "action": "resultconfsyncthing",
-                        "sessionid": getRandomName(6, "confsyncthing"),
-                        "ret": 255,
-                        "data": {"errorsyncthingconf": informationerror},
-                    }
-                    self.send_message(
-                        mto=self.sub_assessor, mbody=json.dumps(confsyncthing), mtype="chat"
-                    )
 
     def handle_host_unknown_error(self):
         logger.error("Possible remedies for <host-unknown> error:")
@@ -499,88 +387,6 @@ class MUCBot(ClientXMPP):
             self.sub_logger = jid.JID(self.config.sub_logger)
         self.send_message(mto=self.sub_logger, mbody=json.dumps(msgbody), mtype="chat")
 
-    def adddevicesyncthing(self, keydevicesyncthing, namerelay, address=["dynamic"]):
-        """
-        Add a device to Syncthing configuration.
-
-        Args:
-            keydevicesyncthing: The key of the Syncthing device.
-            namerelay: The name of the relay.
-            address: The address of the device.
-        """
-        resource = jid.JID(namerelay).user[2:]
-        if jid.JID(namerelay).bare == "rspulse@pulse":
-            resource = "pulse"
-        if resource == "":
-            resource = namerelay
-        if not self.is_exist_device_in_config(keydevicesyncthing):
-            logger.debug(
-                f"add device syncthing name : {namerelay} key: {keydevicesyncthing}"
-            )
-            dsyncthing_tmp = self.syncthing.create_template_struct_device(
-                resource,
-                str(keydevicesyncthing),
-                introducer=True,
-                autoAcceptFolders=True,
-                address=address,
-            )
-            logger.debug(
-                "add device [%s]syncthing to ars %s\n%s"
-                % (keydevicesyncthing, namerelay, json.dumps(dsyncthing_tmp, indent=4))
-            )
-            self.syncthing.config["devices"].append(dsyncthing_tmp)
-        else:
-            # Change conf for introducer and autoAcceptFolders
-            for dev in self.syncthing.config["devices"]:
-                if dev["name"] == namerelay or dev["deviceID"] == keydevicesyncthing:
-                    dev["introducer"] = True
-                    dev["autoAcceptFolders"] = True
-                if dev["name"] == jid.JID(namerelay).resource:
-                    dev["name"] = "pulse"
-                dev["addresses"] = address
-                logger.debug(
-                    "Device [%s] syncthing to ars %s\n%s"
-                    % (dev["deviceID"], dev["name"], json.dumps(dev, indent=4))
-                )
-
-    def is_exist_device_in_config(self, keydevicesyncthing):
-        """
-        Check if a device exists in the Syncthing configuration.
-
-        Args:
-            keydevicesyncthing: The key of the Syncthing device.
-
-        Returns:
-            bool: True if the device exists, False otherwise.
-        """
-        return any(
-            device["deviceID"] == keydevicesyncthing
-            for device in self.syncthing.devices
-        )
-
-    def is_format_key_device(self, keydevicesyncthing):
-        """
-        Check if the Syncthing device key is in the correct format.
-
-        Args:
-            keydevicesyncthing: The key of the Syncthing device.
-
-        Returns:
-            bool: True if the key is in the correct format, False otherwise.
-        """
-        if len(str(keydevicesyncthing)) != 63:
-            logger.warning("The size of the syncthing key is incorrect.")
-        listtest = keydevicesyncthing.split("-")
-        if len(listtest) != 8:
-            logger.error("group key diff of 8")
-            return False
-        for z in listtest:
-            if len(z) != 7:
-                logger.error("size group key diff of 7")
-                return False
-            index = 1 + 1
-        return True
-
     async def message(self, msg):
         """
         Handle incoming messages.
@@ -645,107 +451,6 @@ class MUCBot(ClientXMPP):
                             except Exception as e:
                                 logger.error(f"{e}")
 
-                        if self.config.syncthing_on:
-                            try:
-                                if "syncthing" in data:
-                                    self.syncthing.config["options"][
-                                        "globalAnnounceServers"
-                                    ] = [data["syncthing"]]
-                                    self.syncthing.config["options"][
-                                        "relaysEnabled"
-                                    ] = False
-                                    self.syncthing.config["options"][
-                                        "localAnnounceEnabled"
-                                    ] = False
-                                    self.syncthing.del_folder("default")
-                                    if sys.platform.startswith("win"):
-                                        defaultFolderPath = os.path.join(
-                                            medullaPath(), "var", "syncthing"
-                                        )
-                                    elif sys.platform.startswith("linux"):
-                                        defaultFolderPath = os.path.join(
-                                            os.path.expanduser("~pulseuser"),
-                                            "syncthing",
-                                        )
-                                    elif sys.platform.startswith("darwin"):
-                                        defaultFolderPath = os.path.join(
-                                            "/",
-                                            "Library",
-                                            "Application Support",
-                                            "Pulse",
-                                            "var",
-                                            "syncthing",
-                                        )
-                                    if not os.path.exists(defaultFolderPath):
-                                        os.mkdir(defaultFolderPath)
-                                        os.chmod(defaultFolderPath, 0o777)
-                                    self.syncthing.config["options"][
-                                        "defaultFolderPath"
-                                    ] = defaultFolderPath
-
-                                if self.deviceid != "":
-                                    if len(data["data"][0]) >= 7:
-                                        for x in data["data"]:
-                                            if self.is_format_key_device(str(x[5])):
-                                                self.adddevicesyncthing(
-                                                    str(x[5]),
-                                                    str(x[2]),
-                                                    address=[f"tcp4://{x[0]}:{x[6]}"],
-                                                )
-                                    logger.debug(
-                                        f"synchro config {self.syncthing.is_config_sync()}"
-                                    )
-                                    self.syncthing.validate_chang_config()
-                                    time.sleep(2)
-                                    filesyncthing = os.path.join(
-                                        os.path.dirname(os.path.realpath(__file__)),
-                                        "baseconfigsyncthing.xml",
-                                    )
-                                    logger.debug("copy configuration syncthing")
-                                    shutil.copyfile(
-                                        self.fichierconfsyncthing, filesyncthing
-                                    )
-                                    logger.debug(
-                                        "%s"
-                                        % json.dumps(self.syncthing.config, indent=4)
-                                    )
-                                    # if logging.getLogger().level == logging.DEBUG:
-                                    # dataconf = json.dumps(
-                                    # self.syncthing.config, indent=4
-                                    # )
-                                    # else:
-                                    dataconf = "re-setup syncthing ok"
-
-                                    confsyncthing = {
-                                        "action": "resultconfsyncthing",
-                                        "sessionid": getRandomName(6, "confsyncthing"),
-                                        "ret": 0,
-                                        "base64": False,
-                                        "data": {
-                                            "syncthingconf": "re-setup syncthing ok\n%s"
-                                            % dataconf
-                                        },
-                                    }
-
-                                    self.send_message(
-                                        mto=msg["from"],
-                                        mbody=json.dumps(confsyncthing),
-                                        mtype="chat",
-                                    )
-                            except Exception:
-                                confsyncthing = {
-                                    "action": "resultconfsyncthing",
-                                    "sessionid": getRandomName(6, "confsyncthing"),
-                                    "ret": 255,
-                                    "data": {
-                                        "errorsyncthingconf": f"{traceback.format_exc()}"
-                                    },
-                                }
-                                self.send_message(
-                                    mto=msg["from"],
-                                    mbody=json.dumps(confsyncthing),
-                                    mtype="chat",
-                                )
                         try:
                             if "substitute" in data:
                                 logger.debug("substitute information")
