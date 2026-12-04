@@ -113,8 +113,8 @@ class MUCBot(slixmpp.ClientXMPP):
         self.add_event_handler("register", self.register)
         # self.add_event_handler("connecting", self.handle_connecting)
         self.add_event_handler("connected", self.handle_connected)
-        #self.add_event_handler("connection_failed", self.handle_connection_failed)
-        #self.add_event_handler("disconnected", self.handle_disconnected)
+        self.add_event_handler("connection_failed", self.handle_connection_failed)
+        self.add_event_handler("disconnected", self.handle_disconnected)
         self.add_event_handler("session_start", self.start)
         self.add_event_handler("message", self.message)
 
