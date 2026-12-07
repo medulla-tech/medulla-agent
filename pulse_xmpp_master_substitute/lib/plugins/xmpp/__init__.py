@@ -1882,11 +1882,13 @@ class XmppMasterDatabase(DatabaseHelper):
             uuid_inventorymachine = ""
         msg = "Create Machine"
         pe = -1
+        machineforupdate = None
         if uuid_serial_machine != "":
             machineforupdate = self.getMachinefromuuidsetup(
                 uuid_serial_machine, agenttype=agenttype
             )
-        else:
+        elif macaddress:
+            # pas de recherche sur MAC vide : on ecraserait une autre fiche
             machineforupdate = self.getMachinefrommacadress(
                 macaddress, agenttype=agenttype
             )
