@@ -195,6 +195,21 @@ def action(xmppobject, action, sessionid, data, msg, ret, dataobj):
                             macaddressesadded.append(interface["macaddress"])
 
                     data["information"]["listipinfo"] = interfacedata
+                    # xmppmacaddress (ressource du JID) ne doit jamais etre une MAC
+                    # blacklistee : on la remplace par la 1re interface valide.
+                    _bl_short = set(i["macaddress"] for i in interfaceblacklistdata)
+                    _xmac = data.get("xmppmacaddress", "")
+                    if _xmac and (
+                        _xmac in _bl_short
+                        or is_mac_blacklisted(_xmac, xmppobject.blacklisted_mac_addresses)
+                    ):
+                        _newmac = interfacedata[0]["macaddress"] if interfacedata else ""
+                        logger.warning(
+                            "registeryagent: blacklisted xmppmacaddress %s of %s "
+                            "replaced by %s"
+                            % (_xmac, str(msg["from"]), _newmac or "<none>")
+                        )
+                        data["xmppmacaddress"] = _newmac
                     if showinfobool:
                         logger.info("machine %s" % str(msg["from"]))
                         if len(data["information"]["listipinfo"]):
@@ -762,15 +777,12 @@ def action(xmppobject, action, sessionid, data, msg, ret, dataobj):
                     logger.info(
                         "Adding or updating machine presence into machines table"
                     )
-                for interface in data["information"]["listipinfo"]:
-                    if interface["macaddress"] == data["xmppmacaddress"]:
-                        break
-                    else:
-                        # adress mac exclut alert
-                        if len(data["information"]["listipinfo"]):
-                            data["xmppmacaddress"] = data["information"]["listipinfo"][
-                                0
-                            ]["macaddress"]
+                # MAC principale = une interface valide (non blacklistee) de la machine
+                _valid_macs = [
+                    i["macaddress"] for i in data["information"]["listipinfo"]
+                ]
+                if data.get("xmppmacaddress", "") not in _valid_macs:
+                    data["xmppmacaddress"] = _valid_macs[0] if _valid_macs else ""
                 if "uuid_serial_machine" not in data:
                     if showinfobool:
                         logger.warning("uuid serial machine is missing")
@@ -786,7 +798,13 @@ def action(xmppobject, action, sessionid, data, msg, ret, dataobj):
                 _owner = {}
                 if _cl_serial:
                     _owner = XmppMasterDatabase().getMachinefromuuidsetup(_cl_serial)
-                if not _owner and _cl_mac:
+                if (
+                    not _owner
+                    and _cl_mac
+                    and not is_mac_blacklisted(
+                        _cl_mac, xmppobject.blacklisted_mac_addresses
+                    )
+                ):
                     _owner = XmppMasterDatabase().getMachinefrommacadress(_cl_mac)
                 if _owner and _owner.get("jid") and str(jid.JID(str(_owner["jid"])).bare) != str(msg["from"].bare):
                     # Meme nom de machine : c'est la meme machine dont le suffixe de JID a
@@ -1231,6 +1249,19 @@ def test_mac_address_black_list(macaddress, table_reg_for_match, showinfobool=Tr
     return False
 
 
+def is_mac_blacklisted(macaddress, table_reg_for_match):
+    """Teste une MAC courte (00090faa0001) ou longue (00:09:0f:aa:00:01)
+    contre les regexp de blacklisted_mac_addresses (ecrites au format long)."""
+    if not macaddress:
+        return False
+    short = macaddress.lower().replace(":", "").replace("-", "")
+    if len(short) == 12:
+        longmac = ":".join(short[i : i + 2] for i in range(0, 12, 2))
+    else:
+        longmac = macaddress.lower()
+    return test_mac_address_black_list(longmac, table_reg_for_match, showinfobool=False)
+
+
 def getComputerByMac(mac, showinfobool=True):
     if showinfobool:
         logger.info(
@@ -1652,7 +1683,9 @@ def read_conf_remote_registeryagent(xmppobject):
             "loadshowregistration",
         ]
         xmppobject.check_uuidinventory = False
-        xmppobject.blacklisted_mac_addresses = ["00\\:00\\:00\\:00\\:00\\:00"]
+        xmppobject.blacklisted_mac_addresses = [
+            re.compile("00\\:00\\:00\\:00\\:00\\:00", re.IGNORECASE)
+        ]
         xmppobject.registeryagent_showinfomachine = []
         xmppobject.use_uuid = True
 
@@ -1733,7 +1766,9 @@ def read_conf_remote_registeryagent(xmppobject):
         for regexpconf in blacklisted_mac_addresseslist:
             try:
                 logger.info("BUILD REGEXP FOR BLACKLIST MAC ADDRESS -> %s" % regexpconf)
-                xmppobject.blacklisted_mac_addresses.append(re.compile(regexpconf))
+                xmppobject.blacklisted_mac_addresses.append(
+                    re.compile(regexpconf, re.IGNORECASE)
+                )
             except Exception:
                 logger.error(
                     "COMPIL REGEXP BLACKLIST MAC ADDRESS -> %s <- [IGNORE THIS REGEXP]"
