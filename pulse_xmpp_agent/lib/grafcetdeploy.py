@@ -52,9 +52,10 @@ class grafcet:
         if not os.path.isdir(managepackage.packagedir()):
             os.makedirs(managepackage.packagedir())
         if sys.platform.startswith("win"):
-            os.system(
-                f'icacls "{managepackage.packagedir()}" /grant "*S-1-5-32-545:(OI)(CI)F" /T /C'
-            )
+            # Droits du dossier des paquets : écriture réservée à pulseuser
+            from lib.winacl import secure_packages_dir
+
+            secure_packages_dir(managepackage.packagedir())
         self.datasend = datasend
         logging.getLogger().debug(json.dumps(self.datasend, indent=4))
         self.parameterdynamic = {}
