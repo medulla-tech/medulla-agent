@@ -34,7 +34,6 @@ KIOSK_VERSION="@@KIOSK_VERSION@@"
 KIOSK_FILENAME="kiosk-interface-@@KIOSK_VERSION@@.tar.gz"
 # Version of PyQt6 installed in the agent venv for the kiosk (aligned with Windows)
 PYQT6_VERSION="6.6.1"
-VNC_PASSWORD="@@VNC_PASSWORD@@"
 SSH_PORT="@@SSH_PORT@@"
 GLPI_AGENT_VERSION="@@GLPI_AGENT_VERSION@@"
 GLPI_AGENT_FILENAME="glpi-agent-@@GLPI_AGENT_VERSION@@-linux-installer.pl"
@@ -89,46 +88,12 @@ check_distro() {
     esac
 }
 
-install_agent_deps_ubuntu() {
-    # Install Python 3.11
-    apt update
-    apt install -y software-properties-common
-    add-apt-repository -y ppa:deadsnakes/ppa
-    apt update
-    apt install -y python3.11 python3.11-venv python3.11-dev python3.11-setuptools
-    # Install pip for Python 3.11
-    python3.11 -m ensurepip --upgrade
-    # Install required packages
-    apt install -y crudini net-tools openssh-server rsync x11vnc sudo 
-    # Install GLPI Agent
-    echo "Downloading GLPI Agent ${GLPI_AGENT_VERSION} ..."
-    wget -P /tmp/medulla ${GLPI_AGENT_BASE_URL}/${GLPI_AGENT_FILENAME}
-    perl /tmp/medulla/${GLPI_AGENT_FILENAME} --reinstall --silent --no-question --force --no-httpd
-    # Remove deadsnakes repository
-    rm -f /etc/apt/sources.list.d/deadsnakes-ubuntu-ppa-*.sources
-    apt update
-}
-
-install_agent_deps_debian12() {
-    # Install Python 3.11
-    apt update
-    apt install -y python3.11 python3.11-venv python3.11-dev python3.11-setuptools
-    # Install pip for Python 3.11
-    python3.11 -m ensurepip --upgrade
-    # Install required packages
-    apt install -y crudini net-tools openssh-server rsync x11vnc sudo 
-    # Install GLPI Agent
-    echo "Downloading GLPI Agent ${GLPI_AGENT_VERSION} ..."
-    wget -P /tmp/medulla ${GLPI_AGENT_BASE_URL}/${GLPI_AGENT_FILENAME}
-    perl /tmp/medulla/${GLPI_AGENT_FILENAME} --reinstall --silent --no-question --force --no-httpd
-}
-
-install_agent_deps_debian13() {
+install_agent_deps_debian() {
     # Install Python 3
     apt update
     apt install -y python3 python3-venv python3-dev python3-setuptools python3-pip
     # Install required packages
-    apt install -y crudini net-tools openssh-server rsync x11vnc sudo 
+    apt install -y crudini net-tools openssh-server rsync sudo 
     # Install GLPI Agent
     echo "Downloading GLPI Agent ${GLPI_AGENT_VERSION} ..."
     wget -P /tmp/medulla ${GLPI_AGENT_BASE_URL}/${GLPI_AGENT_FILENAME}
@@ -136,7 +101,7 @@ install_agent_deps_debian13() {
 }
 
 install_agent_deps_almalinux() {
-    # Enable EPEL repository (required for crudini, x11vnc, xrdp)
+    # Enable EPEL repository (required for crudini, xrdp)
     dnf install -y epel-release
     # Enable CRB (crb sur AlmaLinux 9, powertools sur AlmaLinux 8) pour les paquets -devel
     dnf config-manager --set-enabled crb 2>/dev/null || \
@@ -146,7 +111,7 @@ install_agent_deps_almalinux() {
     # Install pip for Python 3.11
     python3.11 -m ensurepip --upgrade
     # Install required packages
-    dnf install -y crudini wget net-tools openssh-server rsync x11vnc sudo
+    dnf install -y crudini wget net-tools openssh-server rsync sudo
     # Install GLPI Agent
     echo "Downloading GLPI Agent ${GLPI_AGENT_VERSION} ..."
     wget -P /tmp/medulla ${GLPI_AGENT_BASE_URL}/${GLPI_AGENT_FILENAME}
@@ -246,13 +211,6 @@ setup_agent() {
     # Setup sudo for pulseuser
     echo "Setting up sudo for pulseuser ..."
     echo "pulseuser ALL=(ALL) NOPASSWD: /usr/bin/rsync" > /etc/sudoers.d/pulseuser
-
-    # Setup VNC server
-    echo "Setting up VNC server ..."
-    if ! [ -d "/home/pulseuser/.vnc" ]; then
-        mkdir -p /home/pulseuser/.vnc
-    fi
-    x11vnc -storepasswd ${VNC_PASSWORD} /home/pulseuser/.vnc/passwd
 
     install_ca_certificates
 
@@ -440,18 +398,43 @@ if [ "${CERTIFICATES_ONLY}" -eq 1 ]; then
 fi
 
 case "$DISTRO" in
-    ubuntu|zorin|linuxmint)
-        PY_VER=3.11
-        install_agent_deps_ubuntu
-        ;;
     debian)
-        if [ "$VERSION" == "12" ]; then
-            PY_VER=3.11
-            install_agent_deps_debian12
-        elif [ "$VERSION" == "13" ]; then
-            PY_VER=3.13
-            install_agent_deps_debian13
-        fi
+        case "$VERSION" in
+            13)
+                PY_VER=3.13
+                ;;
+            12)
+                PY_VER=3.11
+                ;;
+        esac
+        install_agent_deps_debian
+        ;;
+    ubuntu)
+        case "$VERSION" in
+            26.04)
+                PY_VER=3.14
+                ;;
+            24.04)
+                PY_VER=3.12
+                ;;
+        esac
+        install_agent_deps_debian
+        ;;
+    zorin)
+        case "$VERSION" in
+            18)
+                PY_VER=3.12
+                ;;
+        esac
+        install_agent_deps_debian
+        ;;
+    linuxmint)
+        case "$VERSION" in
+            22)
+                PY_VER=3.12
+                ;;
+        esac
+        install_agent_deps_debian
         ;;
     almalinux)
         PY_VER=3.11
