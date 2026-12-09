@@ -11,14 +11,10 @@ from lib import utils
 logger = logging.getLogger()
 
 DEBUGPULSEPLUGIN = 25
-plugin = {"VERSION": "0.1.0", "NAME": "banmachines", "VERSIONAGENT": "2.0.0", "TYPE": "relayserver", "DESC": "Ban specified machines from the relay"}  # fmt: skip
+plugin = {"VERSION": "0.1.1", "NAME": "banmachines", "VERSIONAGENT": "2.0.0", "TYPE": "relayserver", "DESC": "Ban specified machines from the relay"}  # fmt: skip
 
 
 def action(objectxmpp, action, sessionid, data, message, dataerror):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s session id %s" % (plugin, message["from"], sessionid))
-    logger.debug("###################################################")
-
     subaction = data.get("subaction")
     jids = data.get("jid_machines")
     if subaction not in ("direct_ban", "direct_unban") or not isinstance(jids, list):

@@ -11,7 +11,7 @@ import re
 
 logger = logging.getLogger()
 DEBUGPULSEPLUGIN = 25
-plugin = {"VERSION": "2.2", "NAME": "start", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "2.3", "NAME": "start", "TYPE": "all"}  # fmt: skip
 
 
 def read_conf_plugin_start(objectxmpp):
@@ -22,8 +22,8 @@ def read_conf_plugin_start(objectxmpp):
         configfilename = os.path.join(directoryconffile(), "start_relay.ini")
     else:
         logger.error(
-            "The %s agenttype is not supported in this function, it must be machine or relayserver."
-            % objectxmpp.config.agenttype
+            "Agent type %s cannot read the start plugin configuration, it must be machine or relayserver",
+            objectxmpp.config.agenttype,
         )
     objectxmpp.time_differed_start = 10
     if os.path.isfile(configfilename):
@@ -49,14 +49,8 @@ def read_conf_plugin_start(objectxmpp):
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
-
     compteurcallplugin = getattr(objectxmpp, "num_call%s" % action)
-    logger.debug("compteurcallplugin = %s" % compteurcallplugin)
     if compteurcallplugin == 0:
-        logger.debug("configure plugin %s" % action)
         read_conf_plugin_start(objectxmpp)
         objectxmpp.paramsdict = []
 
@@ -81,8 +75,9 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         dataerreur["data"] = {"msg": "error plugin: " + startupdate["action"]}
         dataerreur["ret"] = 255
         logger.debug(
-            "Call of %s by plugin_start differed by %s s"
-            % (pluginstart, objectxmpp.time_differed_start)
+            "Plugin %s scheduled to run in %s seconds",
+            pluginstart,
+            objectxmpp.time_differed_start,
         )
         params = {"descriptor": startupdate, "errordescriptor": dataerreur, "msg": msg}
         objectxmpp.paramsdict.append(params)

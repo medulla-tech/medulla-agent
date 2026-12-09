@@ -58,21 +58,24 @@ class MsgsignedRSA:
             self.filekeypublicexists = True
         else:
             self.filekeypublicexists = False
-            logger.warning(f"public key {self.filekeypublic} no exits")
+            logger.debug(
+                "RSA public key %s is missing, a new key pair will be generated",
+                os.path.basename(self.filekeypublic),
+            )
 
         if os.path.exists(self.fileallkey):
             self.fileallkeyexists = True
         else:
             self.fileallkeyexists = False
-            logger.debug(
-                "optional RSA PEM bundle key %s is not present", self.fileallkey
-            )
 
         if os.path.exists(self.filekeyprivate):
             self.filekeyprivateexists = True
         else:
             self.filekeyprivateexists = False
-            logger.warning(f"public key : {self.filekeypublic} no exist")
+            logger.debug(
+                "RSA private key %s is missing, a new key pair will be generated",
+                os.path.basename(self.filekeyprivate),
+            )
 
         self.dirtempinfo = self.Setdirectorytempinfo()
         self.allkey = None
@@ -164,6 +167,7 @@ class MsgsignedRSA:
             file.write(self.bpublickey)
         with open(self.filekeyprivate, "wb") as file:
             file.write(self.bprivatekey)
+        logger.info("New RSA key pair generated in %s", self.filekeyprivate)
         self.bpublickey = self.bpublickey
         self.bprivatekey = self.bprivatekey
         self._init_key()
@@ -179,7 +183,7 @@ class MsgsignedRSA:
                 out = RSA.import_key(open(filekeypublic).read())
                 return out.export_key()
             else:
-                logger.error(f"loadkeypublic verify path public key {filekeypublic}")
+                logger.error("RSA public key file %s is missing", filekeypublic)
                 return None
         else:
             filekeypublic = self.filekeypublic
@@ -200,7 +204,7 @@ class MsgsignedRSA:
                 out = RSA.import_key(open(filekeyprivate).read())
                 return out.export_key()
             else:
-                logger.error(f"loadkeypublic verify path private key {filekeyprivate}")
+                logger.error("RSA private key file %s is missing", filekeyprivate)
                 return None
         else:
             filekeyprivate = self.filekeyprivate
@@ -283,7 +287,10 @@ class MsgsignedRSA:
         else:
             file_private_key = self.filekeyprivate
         if not os.path.exists(file_private_key):
-            logger.error(f"signed msg impossible read private key {file_private_key}")
+            logger.error(
+                "Cannot sign the message: RSA private key file %s is missing",
+                file_private_key,
+            )
             return False
         message = self.tobytes(message)
         key = RSA.import_key(open(file_private_key).read())
@@ -300,7 +307,10 @@ class MsgsignedRSA:
         else:
             file_public_key = self.filekeypublic
         if not os.path.exists(file_public_key):
-            logger.error(f"verifymsg impossible read public key {file_public_key}")
+            logger.error(
+                "Cannot verify the message signature: RSA public key file %s is missing",
+                file_public_key,
+            )
             return False
         message = self.tobytes(message)
         b_signed_message = base64.b64decode(self.tobytes(b64_signed_message))
@@ -370,10 +380,10 @@ def install_key(name_or_filepublickey, keybase64, typekey):
 
     try:
         if not keybase64:
-            logger.error(f"[install_key] verifymsg keybase64  =({keybase64})")
-            logger.error(f"[install_key] Issue Installing Empty RSA Key")
             logger.error(
-                f"[install_key] The installation process is failing due to the absence of valid key data."
+                "Cannot install RSA %s key %s: no key data received",
+                typekey,
+                name_or_filepublickey,
             )
             return False
         keybase64 = tobytes(keybase64)
@@ -394,18 +404,14 @@ def install_key(name_or_filepublickey, keybase64, typekey):
                     f"{name_or_filepublickey}-{typekey}-RSA.key",
                 )
         else:
-            logger.error(
-                f"[install_key {typekey} ] verifymsg name or path key {name_or_filepublickey}"
-            )
+            logger.error("Cannot install RSA %s key: no key name or path given", typekey)
             return False
         try:
             with open(filepublickey, "wb") as file:
                 file.write(base64.b64decode(keybase64))
             return True
         except Exception:
-            logger.error("install_key")
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception("Failed to write RSA %s key file %s", typekey, filepublickey)
     except Exception:
-        logger.error("install_key")
-        logger.error("\n%s" % (traceback.format_exc()))
+        logger.exception("Failed to install RSA %s key", typekey)
     return False

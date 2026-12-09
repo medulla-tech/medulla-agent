@@ -20,10 +20,8 @@ class manage_infoconsole:
             name=self.namethread, target=self.loopinfoconsol
         )
         self.threadevent.start()
-        logging.debug("manage event start")
 
     def loopinfoconsol(self):
-        logging.debug("loopinfoconsol")
         while True:
             try:
                 event = self.queueinfo.get(60)
@@ -31,5 +29,5 @@ class manage_infoconsole:
                     break
                 self.objectxmpp.gestioneventconsole(event, self.queueinfoout)
             except Exception as e:
-                logging.error(f"error in manage infoconsole {str(e)}")
-        logging.error("quit infocommand")
+                logging.exception("Failed to handle a console event")
+        logging.debug("Console event loop stopped")

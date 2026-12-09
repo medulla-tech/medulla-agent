@@ -40,15 +40,15 @@ class manageschedulerdeploy:
             self.name_basecmdcorrup = os.path.join(path_bd, f"__db.{name_basecmd}")
             if os.path.exists(self.name_basesessioncorrup):
                 logger.warning(
-                    "Verify integrity of data "
-                    "base\n\t%s on ->? %s"
-                    % (self.name_basesession, self.name_basesessioncorrup)
+                    "Deployment schedule database %s may be corrupted, %s exists",
+                    self.name_basesession,
+                    self.name_basesessioncorrup,
                 )
             if os.path.exists(self.name_basecmdcorrup):
                 logger.warning(
-                    "Verify integrity of data "
-                    "base\n\t%s on ->? %s"
-                    % (self.name_basecmd, self.name_basecmdcorrup)
+                    "Deployment schedule database %s may be corrupted, %s exists",
+                    self.name_basecmd,
+                    self.name_basecmdcorrup,
                 )
 
             if sys.platform.startswith("darwin"):
@@ -86,8 +86,9 @@ class manageschedulerdeploy:
             )
             self.dblaunchcmd = self.dbsessionscheduler.begin(write=True)
         except Exception:
-            logger.error(
-                f"An error occured while opening the database: {self.name_basesession}"
+            logger.exception(
+                "Failed to open deployment schedule database %s, database recreated",
+                self.name_basesession,
             )
             os.remove(self.name_basesession)
             self.dbsessionscheduler = lmdb.open(
@@ -99,8 +100,9 @@ class manageschedulerdeploy:
             self.dbcmdscheduler = lmdb.open(self.name_basesession, map_size=10485760)
             self.dblaunchcmd = self.dbcmdscheduler.begin(write=True)
         except Exception:
-            logger.error(
-                f"An error occured while opening the database: {self.name_basecmd}"
+            logger.exception(
+                "Failed to open deployment schedule database %s, database recreated",
+                self.name_basecmd,
             )
             os.remove(self.name_basecmd)
             self.dbcmdscheduler = lmdb.open(self.name_basesession, map_size=10485760)
@@ -120,8 +122,10 @@ class manageschedulerdeploy:
             self.dbsessionscheduler.put(bytearray(sessionid), bytearray(objsession))
         except Exception as exception_error:
             logger.error(
-                "In the function set_sesionscheduler the plugin %s failed with the error: \n %s"
-                % (self.name_basesession, exception_error)
+                "Failed to store scheduled deployment %s in %s: %s",
+                sessionid,
+                self.name_basesession,
+                exception_error,
             )
         finally:
             self.closebase()
@@ -136,8 +140,10 @@ class manageschedulerdeploy:
                 data = ""
         except Exception as exception_error:
             logger.error(
-                "In the function get_sesionscheduler the plugin %s failed with the error: \n %s"
-                % (self.name_basesession, exception_error)
+                "Failed to read scheduled deployment %s from %s: %s",
+                sessionid,
+                self.name_basesession,
+                exception_error,
             )
         finally:
             self.closebase()
@@ -156,8 +162,10 @@ class manageschedulerdeploy:
             self.closebase()
         except Exception as exception_error:
             logger.error(
-                "In the function del_sesionscheduler the plugin %s failed with the error: \n %s"
-                % (self.name_basesession, exception_error)
+                "Failed to delete scheduled deployment %s from %s: %s",
+                sessionid,
+                self.name_basesession,
+                exception_error,
             )
         finally:
             self.closebase()
@@ -283,7 +291,9 @@ class ManageDbScheduler(ManageDb):
         if not os.path.exists(path):
             try:
                 os.makedirs(path, mode=0o700)
-                logger.info(f"Created directory: {path}")
+                logger.debug("Scheduler database folder %s created", path)
             except Exception as e:
-                logger.error(f"Failed to create directory {path}: {e}")
+                logger.error(
+                    "Failed to create scheduler database folder %s: %s", path, e
+                )
                 raise

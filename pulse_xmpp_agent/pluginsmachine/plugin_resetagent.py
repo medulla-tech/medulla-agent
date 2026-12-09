@@ -27,7 +27,7 @@ import logging
 import traceback
 from lib import utils
 
-plugin = {"VERSION": "1.0", "NAME": "resetagent", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.1", "NAME": "resetagent", "TYPE": "machine"}  # fmt: skip
 
 logger = logging.getLogger()
 
@@ -42,29 +42,28 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         "reason": "description de la raison du reset"
     }
     """
-    logger.info("[RESETAGENT] ========================================")
-    logger.info("[RESETAGENT] Reinitialisation forcee demandee par %s" % message["from"])
-
-    reason = data.get("reason", "non specifiee") if isinstance(data, dict) else "non specifiee"
-    logger.info("[RESETAGENT] Raison : %s" % reason)
+    reason = data.get("reason", "not specified") if isinstance(data, dict) else "not specified"
+    logger.info(
+        "Forced agent reset requested by %s, reason %s", message["from"], reason
+    )
 
     try:
         # Etape 1 : supprimer BOOL_DISABLE_IMG si present (leve le verrou)
         bool_disable = os.path.join(objectxmpp.pathagent, "BOOL_DISABLE_IMG")
         if os.path.exists(bool_disable):
             os.remove(bool_disable)
-            logger.info("[RESETAGENT] BOOL_DISABLE_IMG supprime (verrou leve)")
+            logger.debug("Agent reset removed the BOOL_DISABLE_IMG lock file")
 
         # Etape 2 : vider img_agent pour forcer le retelecharger de tous les fichiers
         if os.path.isdir(objectxmpp.img_agent):
             shutil.rmtree(objectxmpp.img_agent)
-            logger.info("[RESETAGENT] img_agent supprime : %s" % objectxmpp.img_agent)
+            logger.debug("Agent image folder %s removed", objectxmpp.img_agent)
         # Recreer la structure vide attendue par Update_Remote_Agent
         for subdir in [objectxmpp.img_agent,
                        os.path.join(objectxmpp.img_agent, "lib"),
                        os.path.join(objectxmpp.img_agent, "script")]:
             os.makedirs(subdir, exist_ok=True)
-        logger.info("[RESETAGENT] Structure img_agent reinitialisee (vide)")
+        logger.debug("Agent image folder recreated empty")
 
         # Etape 3 : supprimer BOOL_UPDATE_AGENT residuel si present
         bool_update = os.path.join(objectxmpp.pathagent, "BOOL_UPDATE_AGENT")
@@ -100,10 +99,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             mbody=json.dumps(msg_request),
             mtype="chat",
         )
-        logger.info("[RESETAGENT] Demande de descripteur frais envoyee a %s" % agent_installor)
-        logger.info("[RESETAGENT] Tous les fichiers seront retransferes inconditionnellement")
-        logger.info("[RESETAGENT] ========================================")
+        logger.info(
+            "Agent reset done, every agent file will be requested again from %s",
+            agent_installor,
+        )
 
-    except Exception as e:
-        logger.error("[RESETAGENT] Erreur lors du reset : %s" % str(e))
-        logger.error(traceback.format_exc())
+    except Exception:
+        logger.exception("Agent reset failed")

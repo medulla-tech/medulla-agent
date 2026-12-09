@@ -14,12 +14,11 @@ import sys
 
 logger = logging.getLogger()
 DEBUGPULSEPLUGIN = 25
-plugin = {"VERSION": "2.1", "NAME": "requestinfo", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "2.2", "NAME": "requestinfo", "TYPE": "all"}  # fmt: skip
 
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logging.getLogger().debug("call %s from %s" % (plugin, message["from"]))
     result = {
         "action": "result%s" % action,
         "sessionid": sessionid,
@@ -60,15 +59,12 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     utils.restartsshd()
                     result["data"]["sshd_on"] = "actionstartsshd"
                 except Exception:
-                    pass
+                    logger.exception("SSH daemon restart failed")
     if "sender" in data:
         for senderagent in data["sender"]:
             objectxmpp.send_message(
                 mto=senderagent, mbody=json.dumps(result), mtype="chat"
             )
-
-    print("message to %s" % message["from"])
-    print("result \n%s" % json.dumps(result, indent=4))
 
     # message
     objectxmpp.send_message(mto=message["from"], mbody=json.dumps(result), mtype="chat")

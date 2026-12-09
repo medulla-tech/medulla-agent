@@ -112,7 +112,7 @@ install_agent_deps_ubuntu() {
 install_agent_deps_debian12() {
     # Install Python 3.11
     apt update
-    apt install -y python3.11 python3.11-venv python3.11-dev python3.11-setuptools
+    apt install -y python3.11 python3.11-venv python3.11-dev python3-setuptools
     # Install pip for Python 3.11
     python3.11 -m ensurepip --upgrade
     # Install required packages
@@ -207,7 +207,6 @@ download_agent_files() {
     wget ${BASE_URL}/config/manage_scheduler_machine.ini
     wget ${BASE_URL}/config/start_machine.ini
     wget ${BASE_URL}/config/startupdate.ini
-    wget ${BASE_URL}/config/updatebackupclient.ini
     wget ${BASE_URL}/config/am___server_tcpip.ini
 }   
 
@@ -268,15 +267,11 @@ setup_agent() {
     chmod 600 ${CONFIG_DIR}/agentconf.*
     chmod 600 ${CONFIG_DIR}/cluster.ini
 
-    echo "Configuring inventory agent..."
-    case "$DISTRO" in
-        debian|ubuntu|zorin|linuxmint)
-            crudini --del /etc/pulse-xmpp-agent/inventory.ini parameters agent
-            ;;
-        almalinux)
-            crudini --set /etc/pulse-xmpp-agent/inventory.ini parameters agent glpiagent
-            ;;
-    esac
+    # The other plugins of the template only exist on Windows
+    echo "Configuring agent plugins..."
+    for conffile in agentconf.ini agentconf.ini.tpl; do
+        crudini --set ${CONFIG_DIR}/${conffile} plugin pluginlist "inventory, manage_scheduler_machine"
+    done
 }
 
 install_rdp_server() {

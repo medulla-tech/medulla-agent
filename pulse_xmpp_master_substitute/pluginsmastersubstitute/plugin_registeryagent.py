@@ -428,18 +428,14 @@ def action(xmppobject, action, sessionid, data, msg, ret, dataobj):
                             if showinfobool:
                                 logger.debug(
                                     "Update machine id %s\njid %s\n"
-                                    "urlguacamole %s\n"
                                     "groupdeploy %s\nto\n"
                                     "jid %s\n"
-                                    "urlguacamole %s\n"
                                     "groupdeploy %s"
                                     % (
                                         machine["id"],
                                         machine["jid"],
-                                        machine["urlguacamole"],
                                         machine["groupdeploy"],
                                         data["from"],
-                                        data["baseurlguacamole"],
                                         data["deployment"],
                                     )
                                 )

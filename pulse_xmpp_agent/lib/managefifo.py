@@ -25,7 +25,6 @@ class fifodeploy:
         )
         if not os.path.exists(self.dirsavedatafifo):
             os.makedirs(self.dirsavedatafifo, mode=0o007)
-        Logger.debug(f"Manager fifo : {self.dirsavedatafifo}")
         # load les sessions fifos
         # parcoure le repertoire fifo, et charge les fifo dans FIFOdeploy
         # self.loadfifo() #charge fifo for deployement decommente cette line
@@ -59,22 +58,19 @@ class fifodeploy:
     def checking_deploy_slot_outdoor(self):
         try:
             removefilefifo = []
-            Logger.debug("Verify slot for fifo")
             sessionterminate = []
             for fifodata in self.FIFOdeploy:
                 data = self.readfifo(fifodata)
                 if data["enddate"] < time.time():
-                    Logger.debug(f"fifo file of deployment slot has passed.{fifodata}")
+                    Logger.debug(
+                        "Queued deployment %s is past its deployment window, file %s",
+                        data["sessionid"],
+                        fifodata,
+                    )
                     sessionterminate.append(data["sessionid"])
                     removefilefifo.append(fifodata)
-                else:
-                    Logger.debug(f"fifo waitting for deploy.{fifodata}")
-                if sessionterminate:
-                    Logger.debug(
-                        f"return abandons the deployment of the session the deployment slot has passed.{sessionterminate}"
-                    )
         except Exception as e:
-            Logger.error("\n%s" % (traceback.format_exc()))
+            Logger.exception("Failed to check the deployment windows of the queue")
         return sessionterminate
 
     def cleardirfifo(self):
@@ -87,7 +83,7 @@ class fifodeploy:
             pathnamefile = os.path.join(self.dirsavedatafifo, fifodata)
             if os.path.isfile(pathnamefile):
                 os.remove(pathnamefile)
-                Logger.debug(f"file {pathnamefile} in Manager fifo is cleanned")
+                Logger.debug("Deployment queue file %s removed at startup", fifodata)
         self.FIFOdeploy = []
 
     def getcount(self):
@@ -100,10 +96,18 @@ class fifodeploy:
             json.dump(datajson, outfilejson, indent=4)
         if priority is not None and priority == "high":
             self.FIFOdeploy.insert(0, newfilefifo)
-            Logger.debug(f"set fifo high file {newfilefifo}  fifo {self.FIFOdeploy}")
+            Logger.debug(
+                "Deployment %s queued first with high priority, %s in the queue",
+                datajson["sessionid"],
+                len(self.FIFOdeploy),
+            )
         else:
             self.FIFOdeploy.append(newfilefifo)
-            Logger.debug(f"set fifo low file {newfilefifo}  fifo {self.FIFOdeploy}")
+            Logger.debug(
+                "Deployment %s queued, %s in the queue",
+                datajson["sessionid"],
+                len(self.FIFOdeploy),
+            )
         self.SESSIONdeploy[datajson["sessionid"]] = newfilefifo
 
     def getfifo(self):
@@ -132,34 +136,35 @@ class fifodeploy:
             try:
                 del self.SESSIONdeploy[data["sessionid"]]
             except Exception as e:
-                Logger.error(f"del session in FIFO : {str(e)}")
+                Logger.warning(
+                    "Deployment taken from the queue has no known session (%s)", e
+                )
             return data
         except Exception as e:
-            if os.path.isfile(pathnamefile):
-                Logger.error(f"del fichier fifo on error json{pathnamefile}")
-                os.remove(pathnamefile)
-            Logger.error(
-                "look file %s in Manager fifo :\n[%s]" % (pathnamefile, str(e))
+            Logger.exception(
+                "Failed to read deployment queue file %s, file removed", pathnamefile
             )
-            Logger.error("\n%s" % (traceback.format_exc()))
+            if os.path.isfile(pathnamefile):
+                os.remove(pathnamefile)
             return {}
 
     def delsessionfifo(self, sessionid):
-        Logger.debug(f"del session id : {sessionid}")
+        Logger.debug("Removing deployment %s from the queue", sessionid)
         try:
             namefile = self.SESSIONdeploy[sessionid]
             try:
                 self.FIFOdeploy.remove(self.SESSIONdeploy[sessionid])
             except ValueError as e:
-                Logger.error("file missing for remove fifo" % (str(e)))
+                Logger.warning(
+                    "Deployment %s was not in the queue list (%s)", sessionid, e
+                )
             del self.SESSIONdeploy[sessionid]
             pathnamefile = os.path.join(self.dirsavedatafifo, namefile)
             os.remove(pathnamefile)
         except KeyError:
-            Logger.warning(f"the session {sessionid} no longer exists.")
+            Logger.warning("Deployment %s is no longer in the queue", sessionid)
         except Exception as e:
-            Logger.error(f"del session fifo {sessionid} err : [{str(e)}]")
-            Logger.error("\n%s" % (traceback.format_exc()))
+            Logger.exception("Failed to remove deployment %s from the queue", sessionid)
 
     def readfifo(self, namefifo):
         """
@@ -169,7 +174,7 @@ class fifodeploy:
             return {}
         pathnamefile = os.path.join(self.dirsavedatafifo, namefifo)
         if not os.path.isfile(pathnamefile):
-            Logger.error(f"file {pathnamefile} in Manager fifo is missing")
+            Logger.error("Deployment queue file %s is missing", pathnamefile)
             return {}
         try:
             fichier_json = open(pathnamefile, "r")
@@ -178,17 +183,19 @@ class fifodeploy:
             return data
         except Exception as e:
             Logger.error(
-                "look file %s in Manager fifo :\n[%s]" % (pathnamefile, str(e))
+                "Failed to read deployment queue file %s, file removed: %s",
+                pathnamefile,
+                e,
             )
             if os.path.isfile(pathnamefile):
-                Logger.error(f"del fichier fifo on error json{pathnamefile}")
                 os.remove(pathnamefile)
             return {}
 
     def displayfifo(self):
         for fifodata in self.FIFOdeploy:
-            print(self.readfifo(fifodata))
-            Logger.info(f"{self.readfifo(fifodata)}")
+            Logger.debug(
+                "Deployment queue file %s: %s", fifodata, self.readfifo(fifodata)
+            )
 
     def prioritydeploy(self, sessionid):
         """

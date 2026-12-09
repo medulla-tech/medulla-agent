@@ -11,15 +11,11 @@ import logging
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "2.1", "NAME": "asynchromeremoteshell", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "2.2", "NAME": "asynchromeremoteshell", "TYPE": "all"}  # fmt: skip
 
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.info("###################################################")
-    logger.info(f'call {plugin} from {message["from"]}')
-    logger.info("###################################################")
-
     result = {
         "action": f"result{action}",
         "sessionid": sessionid,
@@ -28,8 +24,12 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         "base64": False,
     }
     try:
+        logger.info(
+            "Running a remote shell command requested by %s, session %s",
+            message["from"],
+            sessionid,
+        )
         obj = utils.simplecommand(data["command"])
-        logger.info(f"encodage result : {sys.stdout.encoding}")
 
         result["ret"] = 0
         result["data"]["code"] = obj["code"]
@@ -38,17 +38,17 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 x.decode("utf-8", "ignore").strip(os.linesep) for x in obj["result"]
             ]
         except Exception as e:
-            logger.error("error decodage result")
-            logger.error(str(e))
+            logger.warning(
+                "Remote shell output is not valid UTF-8, decoding it as latin-1: %s", e
+            )
             result["data"]["result"] = [
                 x.decode("latin-1").strip(os.linesep) for x in obj["result"]
             ]
         objectxmpp.send_message(
             mto=message["from"], mbody=json.dumps(result, indent=4), mtype="chat"
         )
-    except Exception as e:
-        logger.error(str(e))
-        logger.error("\n%s" % (traceback.format_exc()))
+    except Exception:
+        logger.exception("Remote shell command failed")
         dataerreur["ret"] = -255
         dataerreur["data"]["msg"] = "Erreur commande\n %s" % data["cmd"]
         objectxmpp.send_message(
