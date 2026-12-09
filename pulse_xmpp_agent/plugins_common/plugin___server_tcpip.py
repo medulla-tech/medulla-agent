@@ -27,7 +27,7 @@ import select
 import threading
 import ast
 import json
-import pickle
+
 
 from lib.agentconffile import directoryconffile
 from lib.utils import (
@@ -41,7 +41,7 @@ from lib.utils import (
 # file : pluginsmachine/plugin___server_tcpip.py
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.5", "NAME": "__server_tcpip", "TYPE": "all", "INFO": "code"}  # fmt: skip
+plugin = {"VERSION": "1.6", "NAME": "__server_tcpip", "TYPE": "all", "INFO": "code"}  # fmt: skip
 
 
 def _is_network_event_payload(payload):
@@ -233,7 +233,6 @@ def _convert_string(data):
     This function attempts to convert the input data into one of the following formats:
     - If the data is in bytes format:
       - Checks if the data is Base64 encoded. If so, it decodes it.
-      - Attempts to deserialize the data using `pickle`.
       - If deserialization fails, tries to decode the bytes as a UTF-8 string.
     - If the data is in string format:
       - Attempts to evaluate the string as a Python literal (e.g., list, dict, tuple, set).
@@ -250,8 +249,8 @@ def _convert_string(data):
                 If conversion fails, the original data is returned.
     """
 
-    # Decode tries base64 -> pickle -> utf-8 -> literal/json/yaml; most attempts
-    # fail normally (e.g. pickle on JSON), so we log only real errors, not each try.
+    # Decode tries base64 -> utf-8 -> literal/json/yaml; most attempts
+    # fail normally, so we log only real errors, not each try.
     if isinstance(data, bytes):
         # Decodage Base64 si applicable
         if isBase64(data):
@@ -261,14 +260,7 @@ def _convert_string(data):
                 logger.error(f"Erreur lors du decodage Base64 : {e}")
                 return None
 
-        # Tentative de deserialisation avec pickle (echoue normalement sur du JSON)
-        try:
-            return pickle.loads(data)
-        except pickle.UnpicklingError:
-            pass
-        except Exception as e:
-            logger.error(f"Erreur lors de la deserialisation pickle : {e}")
-            return None
+        # Les clients locaux (kiosk, networkevents) n'envoient que du JSON.
 
         # Tentative de decodage en chaine UTF-8
         try:
@@ -295,7 +287,7 @@ def _convert_string(data):
 
         # Tentative de parsing YAML
         try:
-            return yaml.load(data, Loader=yaml.Loader)
+            return yaml.safe_load(data)
         except yaml.YAMLError:
             pass
 

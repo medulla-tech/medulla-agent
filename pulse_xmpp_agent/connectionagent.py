@@ -440,6 +440,12 @@ class MUCBot(ClientXMPP):
                                 if result is False:
                                     logger.error(f"{message}")
                                 logger.debug(f"{message}")
+                                if sys.platform.startswith("win"):
+                                    # The relay drops the packages with this account
+                                    from lib.managepackage import managepackage
+                                    from lib.winacl import secure_packages_dir
+
+                                    secure_packages_dir(managepackage.packagedir())
                                 for jid, public_key in data["ssh_public_key"].items():
                                     logger.debug(f"Add key of {jid} to authorized_keys")
                                     result, message = (
