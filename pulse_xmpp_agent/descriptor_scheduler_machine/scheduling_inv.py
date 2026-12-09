@@ -6,10 +6,9 @@
 This plugin processes inventory based on crontab descriptor time.
 """
 
-import logging
 from lib import utils
 
-plugin = {"VERSION": "2.0", "NAME": "scheduling_inv", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
+plugin = {"VERSION": "2.1", "NAME": "scheduling_inv", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
 
 SCHEDULE = {"schedule": "$[0,59] $[8,17] * * *", "nb": -1}  # nb  -1 infinie
 
@@ -29,9 +28,6 @@ def schedule_main(objectxmpp):
     """
     if objectxmpp.config.inventory_interval != 0:
         return
-    logging.getLogger().debug("###################################################")
-    logging.getLogger().debug("call %s ", plugin)
-    logging.getLogger().debug("###################################################")
     msg = {"from": "master@pulse/MASTER", "to": objectxmpp.boundjid.bare}
     sessionid = utils.getRandomName(6, "inventory")
     dataerreur = {"action": "resultinventory", "data": {}}

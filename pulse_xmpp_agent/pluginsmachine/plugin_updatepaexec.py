@@ -25,7 +25,7 @@ REGKEY = "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\%s" % A
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.55", "NAME": "updatepaexec", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.56", "NAME": "updatepaexec", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -33,10 +33,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
         return
-    logger.debug(" PL-PAEXEC ###################################################")
-    logger.debug(" PL-PAEXEC call %s from %s" % (plugin, message["from"]))
-    logger.debug(" PL-PAEXEC ###################################################")
-
     try:
         check_if_binary_ok()
         # Update if version is lower
@@ -44,7 +40,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         if Version(installed_version) < Version(APPVERSION):
             updateapp(xmppobject, installed_version)
     except Exception:
-        pass
+        logger.exception("%s update failed", APPNAME)
 
 
 def check_if_binary_ok():
@@ -77,10 +73,12 @@ def check_if_binary_ok():
         if reinstall:
             cmd = 'REG ADD "%s" /v "DisplayVersion" /t REG_SZ  /d "0.0" /f' % REGKEY
             result = utils.simplecommand(cmd)
-            if result["code"] == 0:
-                logger.debug(" PL-PAEXEC %s is ready to be reinstalled." % APPNAME)
-            else:
-                logger.debug(" PL-PAEXEC We failed to reinitialize the registry entry.")
+            if result["code"] != 0:
+                logger.error(
+                    "%s registry version could not be reset: %s",
+                    APPNAME,
+                    result["result"],
+                )
 
 
 def checkversion():
@@ -115,10 +113,7 @@ def updateversion(version):
 
         result = utils.simplecommand(cmd)
         if result["code"] == 0:
-            logger.info(
-                " PL-PAEXEC We successfully updated %s to version %s"
-                % (APPNAME, APPVERSION)
-            )
+            logger.info("%s updated to version %s", APPNAME, APPVERSION)
 
         if version == "0.0":
             cmdDisplay = 'REG ADD "%s" /v "DisplayName" /t REG_SZ  /d "%s" /f' % (
@@ -132,8 +127,10 @@ def updateversion(version):
 
 def updateapp(xmppobject, installed_version):
     logger.info(
-        " PL-PAEXEC Updating %s from version %s to version %s"
-        % (APPNAME, installed_version, APPVERSION)
+        "Updating %s from version %s to version %s",
+        APPNAME,
+        installed_version,
+        APPVERSION,
     )
     if sys.platform.startswith("win"):
         pulsedir_path = os.path.join(medullaPath(), "bin")
@@ -143,7 +140,7 @@ def updateapp(xmppobject, installed_version):
             xmppobject.config.update_server,
             filename,
         )
-        logger.debug(" PL-PAEXEC Downloading %s" % dl_url)
+        logger.debug("Downloading %s from %s", APPNAME, dl_url)
         result, txtmsg = utils.downloadfile(
             dl_url, os.path.join(pulsedir_path, "paexec.exe")
         ).downloadurl()
@@ -152,10 +149,7 @@ def updateapp(xmppobject, installed_version):
             try:
                 updateversion(installed_version)
             except IOError as errorcopy:
-                logger.error(
-                    " PL-PAEXEC Error while copying the file with the error: %s"
-                    % errorcopy
-                )
+                logger.error("Copy of the %s file failed: %s", APPNAME, errorcopy)
         else:
             # Download error
-            logger.error(" PL-PAEXEC %s" % txtmsg)
+            logger.error("%s download failed: %s", APPNAME, txtmsg)

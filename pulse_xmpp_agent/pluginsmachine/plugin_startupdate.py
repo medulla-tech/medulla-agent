@@ -8,16 +8,16 @@
 """
 
 from lib import utils
-import json
 import logging
 import os
 from lib.agentconffile import directoryconffile
 import configparser
 import re
+import sys
 
 logger = logging.getLogger()
 DEBUGPULSEPLUGIN = 25
-plugin = {"VERSION": "1.5", "NAME": "startupdate", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.6", "NAME": "startupdate", "TYPE": "machine"}  # fmt: skip
 
 
 def read_conf_plugin_startupdate(objectxmpp):
@@ -75,10 +75,33 @@ def read_conf_plugin_startupdate(objectxmpp):
                 )
                 if x.strip() != ""
             ]
-            for excludedpluginsstartupdate in objectxmpp.listexcludedpluginsstartupdate:
-                objectxmpp.liststartpluginstartupdate.remove(excludedpluginsstartupdate)
+            # An excluded plugin may no longer exist: updatefusion stays in old configurations
+            objectxmpp.liststartpluginstartupdate = [
+                x
+                for x in objectxmpp.liststartpluginstartupdate
+                if x not in objectxmpp.listexcludedpluginsstartupdate
+            ]
     else:
         createlistpluginupdate(objectxmpp)
+    # Filtered last: an excluded plugin must still be in the list when it is removed
+    objectxmpp.liststartpluginstartupdate = [
+        x
+        for x in objectxmpp.liststartpluginstartupdate
+        # The start plugin already runs its own list
+        if x not in getattr(objectxmpp, "liststartplugin", [])
+        and runs_on_this_system(x)
+    ]
+
+
+def runs_on_this_system(nameplugin):
+    """False when the plugin descriptor lists systems ("OS") and this one is not among them."""
+    pluginfile = os.path.join(
+        os.path.dirname(os.path.realpath(__file__)), "plugin_%s.py" % nameplugin
+    )
+    if not os.path.isfile(pluginfile):
+        return True
+    systems = getattr(utils.loadModule(pluginfile), "plugin", {}).get("OS")
+    return not systems or sys.platform.startswith(tuple(systems))
 
 
 def createlistpluginupdate(objectxmpp):
@@ -93,14 +116,9 @@ def createlistpluginupdate(objectxmpp):
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
-    logger.debug("%s" % json.dumps(data, indent=4))
     objectxmpp.inventoryBool = False
     compteurcallplugin = getattr(objectxmpp, "num_call%s" % action)
     if compteurcallplugin == 0:
-        logger.debug("configure plugin %s" % action)
         read_conf_plugin_startupdate(objectxmpp)
     update = {
         "action": "",
@@ -116,7 +134,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         "type": "chat",
     }
     for nameplugin in objectxmpp.liststartpluginstartupdate:
-        logger.debug("from plugin %s call plugin %s" % (plugin["NAME"], nameplugin))
         update["action"] = nameplugin
         dataerreur["action"] = "result" + update["action"]
         dataerreur["data"] = {"msg": "error plugin: " + update["action"]}
@@ -135,5 +152,5 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         pam = {"forced": "noforced", "sessionid": sessionid}
         if objectxmpp.startupdateinventoryforced:
             pam["forced"] = "forced"
-        logger.debug("call inventory %s" % pam)
+        logger.debug("Inventory requested at startup (%s)", pam["forced"])
         objectxmpp.handleinventory(**pam)

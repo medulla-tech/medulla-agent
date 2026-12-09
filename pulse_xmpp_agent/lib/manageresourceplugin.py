@@ -47,7 +47,6 @@ class resource_plugin:
         self.objectxmpp.schedule(
             "manageresourceplugin", schedule_time, self.action_resource, repeat=True
         )
-        logger.debug("Creation resource manager")
 
     def createresource(
         self,
@@ -57,7 +56,7 @@ class resource_plugin:
         *args,
         **kwargs,
     ):
-        logger.debug(f"Creation resource name {nameresource} de type {typeaction}")
+        logger.debug("Plugin resource %s created (%s)", nameresource, typeaction)
         self.resource[nameresource] = {
             "plugin_name": nameplugin_or_handler,
             "typeaction": typeaction,
@@ -69,16 +68,13 @@ class resource_plugin:
         }
 
     def deleteresource(self, nameresource):
-        logger.debug(f"Delete resource name {nameresource}")
+        logger.debug("Plugin resource %s deleted", nameresource)
         del self.resource[nameresource]
 
     def take_resource(self, nameresource, timeout=100):
         if nameresource in self.resource:
             jeton = getRandomName(10, "resourcejeton")
             t = time.time() + timeout
-            logger.debug(
-                f"take resource {nameresource} jeton {jeton} timemax {timeout} ressource"
-            )
             if self.resource[nameresource]["countresource"] == -1:
                 self.resource[nameresource]["countresource"] = 1
             else:
@@ -86,12 +82,15 @@ class resource_plugin:
 
             self.resource[nameresource]["jetonlist"][jeton] = t
             logger.debug(
-                f'resource activate {self.resource[nameresource]["countresource"]}'
+                "Plugin resource %s taken for at most %s s, %s holders",
+                nameresource,
+                timeout,
+                self.resource[nameresource]["countresource"],
             )
             return jeton
         else:
             # error pas de resource existe.
-            logger.error(f"imposible take resouce name {nameresource}")
+            logger.error("Cannot take plugin resource %s: it does not exist", nameresource)
         return -1
 
     def free_resource(self, nameresource, jeton):
@@ -100,7 +99,7 @@ class resource_plugin:
         """
         if nameresource in self.resource:
             if jeton in self.resource[nameresource]["jetonlist"]:
-                logger.debug(f"give back resource {nameresource} jeton {jeton}")
+                logger.debug("Plugin resource %s released", nameresource)
                 del self.resource[nameresource]["jetonlist"][jeton]
                 self.resource[nameresource]["countresource"] -= 1
 

@@ -44,7 +44,7 @@ class ManageDb:
                 )
                 self.activate(self.local_storage.connection)
             except sqlite3.Error as e:
-                logger.error(f"Error while opening the SQLite database: {e}")
+                logger.error("Failed to open SQLite database %s: %s", self.path, e)
         return self.local_storage.connection
 
     def close(self):
@@ -76,7 +76,12 @@ class ManageDb:
             cursor.execute(template)
             connection.commit()
         except sqlite3.Error as e:
-            logger.error(f"Error while activating the database: {e}")
+            logger.error(
+                "Failed to create table %s in SQLite database %s: %s",
+                self.tablename,
+                self.path,
+                e,
+            )
 
     @staticmethod
     def session(fnc):
@@ -102,7 +107,9 @@ class ManageDb:
                 connection.commit()
                 return result
             except sqlite3.Error as e:
-                logger.error(f"Error during SQLite transaction: {e}")
+                logger.error(
+                    "SQLite transaction on table %s failed: %s", self.tablename, e
+                )
                 raise
             finally:
                 session.close()
@@ -133,10 +140,8 @@ class ManageDb:
         str or None
             The old value if savemode is enabled, None otherwise.
         """
-        logger.debug(f"Executing put with key: {key}, value: {value}")
         if savemode:
             old_value = self.get(key)
-            logger.debug(f"Old value retrieved: {old_value}")
         session.execute(
             f"REPLACE INTO {self.tablename} (key, value, modification_date) VALUES (?, ?, CURRENT_TIMESTAMP)",
             (key, value),
@@ -195,11 +200,13 @@ class ManageDb:
             )
             result = query.fetchone()
             if result is None:
-                logger.error(f"No value found for key: {key}")
+                logger.debug("No value for key %s in table %s", key, self.tablename)
                 return None
             return result[0]
         except sqlite3.Error as e:
-            logger.error(f"Error while retrieving value for key {key}: {e}")
+            logger.error(
+                "Failed to read key %s from table %s: %s", key, self.tablename, e
+            )
             return None
 
     @session
@@ -225,12 +232,16 @@ class ManageDb:
                 f"DELETE FROM {self.tablename} WHERE key = ?", (key,)
             )
             if query.rowcount == 0:
-                logger.error(f"No entry found to delete for key: {key}")
+                logger.debug(
+                    "No entry to delete for key %s in table %s", key, self.tablename
+                )
                 return False
-            logger.debug(f"Entry deleted for key: {key}")
+            logger.debug("Key %s deleted from table %s", key, self.tablename)
             return True
         except sqlite3.Error as e:
-            logger.error(f"Error while deleting entry for key {key}: {e}")
+            logger.error(
+                "Failed to delete key %s from table %s: %s", key, self.tablename, e
+            )
             return False
 
     @session
@@ -257,7 +268,12 @@ class ManageDb:
         """
         epochs = ["years", "months", "days", "hours", "minutes", "seconds"]
         if epoch not in epochs:
-            logger.error(f"Invalid epoch: {epoch}. Must be one of {epochs}.")
+            logger.error(
+                "Cannot clean table %s: unknown time unit %s, expected one of %s",
+                self.tablename,
+                epoch,
+                ", ".join(epochs),
+            )
             return
 
         try:
@@ -268,10 +284,13 @@ class ManageDb:
                 (timediff,),
             )
             logger.debug(
-                f"Records older than {number} {epoch} have been deleted from {self.tablename}."
+                "Records older than %s %s deleted from table %s",
+                number,
+                epoch,
+                self.tablename,
             )
         except sqlite3.Error as e:
-            logger.error(f"Error during the clean operation: {e}")
+            logger.error("Failed to clean table %s: %s", self.tablename, e)
 
     def __del__(self):
         self.close()

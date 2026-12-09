@@ -27,7 +27,6 @@ import subprocess
 import time
 import json
 import re
-import traceback
 import base64
 import socket
 
@@ -54,7 +53,6 @@ from lib.agentconffile import (
     rotation_file,
 )
 from lib.utils import (
-    DEBUGPULSE,
     getIpXmppInterface,
     subnetnetwork,
     check_exist_ip_port,
@@ -97,6 +95,12 @@ else:
     # all non-Windows platforms are supporting ANSI escapes so we use them
     logging.StreamHandler.emit = add_coloring_to_emit_ansi(logging.StreamHandler.emit)
 
+# Short level names keep the level column aligned
+logging.addLevelName(logging.WARNING, "WARN")
+logging.addLevelName(logging.CRITICAL, "FATAL")
+# asyncio debug records (selector choice) are of no use in the agent log
+logging.getLogger("asyncio").setLevel(logging.INFO)
+
 logger = logging.getLogger()
 
 
@@ -123,11 +127,16 @@ class MUCBot(ClientXMPP):
         conf.jidagent = f"{newjidconf[0]}@{resourcejid[0]}/{self.HostNameSystem}"
         self.agentmaster = jid.JID("master@pulse")
         self.session = ""
-        logger.info(f"Starting the {conf.agenttype} agent on {socket.gethostname()}")
+        logger.debug(
+            "Configuration account %s for the %s agent", conf.jidagent, conf.agenttype
+        )
 
         # Time allocated for the assessor to provide a configuration
         self.assessor_response_timeout = 120
         self.timedebut = time.time()  # Start time
+
+        # slixmpp logs while ClientXMPP is built: its level is set first
+        logging.getLogger("slixmpp").setLevel(conf.log_level_slixmpp)
 
         ClientXMPP.__init__(self, conf.jidagent, conf.confpassword)
         self.config = conf
@@ -136,10 +145,6 @@ class MUCBot(ClientXMPP):
         namefileconfiguration = conffilename(self.config.agenttype)
         namefileconfigurationtmp = conffilenametmp(self.config.agenttype)
         shutil.copyfile(namefileconfiguration, namefileconfigurationtmp)
-
-        # Update level log for slixmpp
-        handler_sleekxmpp = logging.getLogger("slixmpp")
-        handler_sleekxmpp.setLevel(self.config.log_level_slixmpp)
 
         if not hasattr(self.config, "geoservers"):
             self.geoservers = "if.medulla-tech.io"
@@ -193,27 +198,20 @@ class MUCBot(ClientXMPP):
         )
 
     def handle_host_unknown_error(self):
-        logger.error("Possible remedies for <host-unknown> error:")
-        logger.error("  1. Check if the ejabberd virtual host exists.")
-        logger.error("    --- Run: ejabberdctl registered_vhosts")
-        logger.error("  2. Verify the domain in the JID used in the agent's configuration.")
-        logger.error("    --- Example: [configuration_server]")
-        logger.error("    --- confdomain = pulse1")
-        logger.error("  3. Check DNS SRV records for the domain.")
-        logger.error("    --- Use: dig SRV _xmpp-client._tcp.yourdomain.com")
-        logger.error("  4. Verify the SSL/TLS certificate for the domain.")
-        logger.error("    --- Ensure it covers the domain and is not expired.")
-        logger.error("  5. Add an entry to /etc/hosts if the domain is local.")
-        logger.error("    --- Example: 127.0.0.1   yourdomain.com")
+        logger.error(
+            "The configuration server does not know the domain %s (host-unknown): "
+            "check confdomain in [configuration_server] against the ejabberd "
+            "virtual hosts (ejabberdctl registered_vhosts)",
+            self.boundjid.domain,
+        )
 
     def handle_channel_binding_error(self):
         """Gérer l'erreur 'Invalid channel binding'."""
-        logging.warning("  1. Désactiver le Channel Binding côté serveur (ejabberd) :")
-        logging.warning("    --- Éditer /etc/ejabberd/ejabberd.yml et ajouter 'channel_binding: false'.")
-        logging.warning("  2. Utiliser un mécanisme SASL sans Channel Binding (moins sécurisé) :")
-        logging.warning("    --- Définir 'self.auth_mechanism = \"PLAIN\"'.")
-        logging.warning("  3. Vérifier la configuration TLS :")
-        logging.warning("    --- Assurez-vous que le certificat est valide et que la connexion utilise TLS.")
+        logger.error(
+            "Authentication on the configuration server failed (invalid channel "
+            "binding): set channel_binding to false in /etc/ejabberd/ejabberd.yml "
+            "or check the TLS certificate of the server"
+        )
         # quand les xep seront pris en charge par slixmpp pas encore le cas.
         # logging.error("  2. Configurer le client Slixmpp pour le Channel Binding :")
         # logging.error("    --- Utiliser les plugins 'xep_0368' et 'xep_0388'.")
@@ -223,20 +221,17 @@ class MUCBot(ClientXMPP):
         if hasattr(error, "name")and error.name == "error":
             for child in error.xml:
                 tag_error_text = re.sub(r'\{.*\}', '', child.tag)
-                logger.error(f"Nom de l'erreur : {tag_error_text}")  # Affiche "host-unknown"
-                # logger.error(f"Erreur tag: {child.tag}")
-                # logger.error(f"Erreur text: {child.text}")
-                # logger.error(f"Erreur tail : {child.tail }")
-                # logger.error(f"Erreur attribut : {child.attrib }")
                 if tag_error_text == "host-unknown":
-                    logger.error(f"  - Cause: Domaine non reconnu par le serveur.{conffilenametmp(opts.typemachine)}")
                     self.handle_host_unknown_error()
                     update_domain_config(conffilename(opts.typemachine))
                     host_unknown = True
+                else:
+                    logger.error(
+                        "Stream error from the configuration server: %s",
+                        tag_error_text,
+                    )
 
     def on_failed_auth(self, event):
-        # logging.error(f"Échec de l'authentification : {event}")
-
         # Vérifier si l'événement contient une stanza de type 'failure'
         if hasattr(event, 'xml') and event.xml.tag.endswith('failure'):
             # Parcourir les éléments enfants de la stanza 'failure'
@@ -245,10 +240,7 @@ class MUCBot(ClientXMPP):
                 if child.tag.endswith('text'):
                     error_text = child.text
                     if error_text == "Invalid channel binding" :
-                        logging.warning(f"Échec de l'authentification tls avec option channel_binding: {event}")
-                        logging.warning(f"TLS sans option channel_binding voir")
                         self.handle_channel_binding_error()
-                        # logging.error(f"Texte d'erreur : {error_text}")
                         # on applique 1 nouveau domain si il existe dans la conf.
 
     def handle_assessor_timeout(self):
@@ -256,7 +248,9 @@ class MUCBot(ClientXMPP):
         Handle the timeout event for the assessor response.
         """
         logger.error(
-            f"Assessor timeout: No response within {self.assessor_response_timeout} seconds."
+            "No answer from the assessor %s within %s seconds, leaving the configuration server",
+            self.sub_assessor,
+            self.assessor_response_timeout,
         )
         self.disconnect(wait=1)
 
@@ -269,7 +263,9 @@ class MUCBot(ClientXMPP):
         """
         if mesg.get_text() == "User removed":
             logger.debug(
-                f"The {self.boundjid.bare} account have been removed by the assessor: {self.sub_assessor}"
+                "Configuration account %s removed by the assessor %s",
+                self.boundjid.bare,
+                self.sub_assessor,
             )
             self.disconnect(wait=5)
 
@@ -289,10 +285,9 @@ class MUCBot(ClientXMPP):
                 self.sockxmpp = self.transport.get_extra_info("socket")
                 if self.sockxmpp:
                     local_ip = self.sockxmpp.getsockname()[0]
-                    logger.debug(f"Adresse IP locale récupérée depuis le transport : {local_ip}")
                     return local_ip
-        except Exception as e:
-            logger.error(f"Erreur dans _get_local_ip_from_transport : {e}")
+        except Exception:
+            logger.exception("Reading the local address from the XMPP transport failed")
             pass
         return None
 
@@ -305,9 +300,14 @@ class MUCBot(ClientXMPP):
         """
         self.local_ip = self._get_local_ip_from_transport()
         if hasattr(self, "sockxmpp") and self.sockxmpp is not None:
-            logger.info("local ip xmpp %s" % self.local_ip)
+            logger.debug(
+                "Session opened on the configuration server from the local address %s",
+                self.local_ip,
+            )
         else:
-            logger.error("local ip xmpp non determine")
+            logger.error(
+                "The local address used to reach the configuration server could not be determined"
+            )
 
         self.send_presence()
         await self.get_roster()
@@ -411,19 +411,21 @@ class MUCBot(ClientXMPP):
                     fromagent = str(msg["from"].bare)
                     if fromagent == self.sub_assessor:
                         logger.debug(
-                            "Resultat data: %s"
-                            % json.dumps(data, indent=4, sort_keys=True)
+                            "Answer received from the assessor %s, keys: %s",
+                            fromagent,
+                            sorted(data),
                         )
                         if len(data["data"]) == 0:
-                            logger.error("Verify table cluster : has_cluster_ars")
+                            logger.error(
+                                "The assessor returned no relay for this agent: check the has_cluster_ars table on the server"
+                            )
                             sys.exit(0)
 
-                        logger.debug(
-                            "Start relay server agent configuration\n%s"
-                            % json.dumps(data["data"], indent=4, sort_keys=True)
-                        )
                         logger.info(
-                            f"The choosen relayserver is {data['data'][0][2]} with the IP {data['data'][0][0]}"
+                            "Relay %s assigned (%s), %d relay(s) in the cluster",
+                            data["data"][0][2],
+                            data["data"][0][0],
+                            len(data["data"]),
                         )
 
                         if data["ssh_public_key"]:
@@ -434,35 +436,77 @@ class MUCBot(ClientXMPP):
                                     username
                                 )
                                 if result is False:
-                                    logger.error(f"{message}")
-                                logger.debug(f"{message}")
+                                    logger.error(
+                                        "The account %s is not usable: %s",
+                                        username,
+                                        message,
+                                    )
+                                else:
+                                    logger.debug(
+                                        "Account %s checked: %s", username, message
+                                    )
                                 result, message = pulseuser_profile_mustexist(username)
                                 if result is False:
+<<<<<<< HEAD
                                     logger.error(f"{message}")
                                 logger.debug(f"{message}")
+=======
+                                    logger.error(
+                                        "The profile of the account %s is not usable: %s",
+                                        username,
+                                        message,
+                                    )
+                                else:
+                                    logger.debug(
+                                        "Profile of the account %s checked: %s",
+                                        username,
+                                        message,
+                                    )
+>>>>>>> 7a085e76 (chore(agent) Clean up the agent logs and fix the defects they revealed)
+                                if sys.platform.startswith("win"):
+                                    # The relay drops the packages with this account
+                                    from lib.managepackage import managepackage
+                                    from lib.winacl import secure_packages_dir
+
+                                    secure_packages_dir(managepackage.packagedir())
                                 for jid, public_key in data["ssh_public_key"].items():
-                                    logger.debug(f"Add key of {jid} to authorized_keys")
                                     result, message = (
                                         add_key_to_authorizedkeys_on_client(
                                             username, public_key
                                         )
                                     )
                                     if result is False:
-                                        logger.error(f"{message}")
-                                    logger.debug(f"{message}")
-                            except Exception as e:
-                                logger.error(f"{e}")
+                                        logger.error(
+                                            "Adding the SSH key of %s to the authorized keys of %s failed: %s",
+                                            jid,
+                                            username,
+                                            message,
+                                        )
+                                    else:
+                                        logger.debug(
+                                            "SSH key of %s for the account %s: %s",
+                                            jid,
+                                            username,
+                                            message,
+                                        )
+                            except Exception:
+                                logger.exception(
+                                    "Installing the SSH keys of the relays failed"
+                                )
 
                         try:
                             if "substitute" in data:
-                                logger.debug("substitute information")
+                                logger.debug(
+                                    "Updating the substitutes in the temporary configuration"
+                                )
                                 changeconfigurationsubtitute(
                                     conffilenametmp(opts.typemachine),
                                     data["substitute"],
                                 )
-                        except Exception as e:
-                            logger.error("change configuration subtitute ko")
-                            logger.error(f"We encounted the error \n {e}")
+                        except Exception:
+                            logger.exception(
+                                "Updating the substitutes in the temporary configuration failed"
+                            )
 
                     try:
                         changeconnection(
@@ -487,26 +531,24 @@ class MUCBot(ClientXMPP):
                             namefileconfigurationtmp = conffilenametmp(
                                 self.config.agenttype
                             )
-                            logger.debug("rotate configuration")
                             rotation_file(namefileconfiguration)
-                            logger.debug("write new configuration")
                             shutil.move(namefileconfigurationtmp, namefileconfiguration)
-                            logger.debug("make finger print conf file")
                             refreshfingerprintconf(opts.typemachine)
-                            logger.debug("end Assesor configuration")
-                        except Exception as configuration_error:
-                            logger.error(
-                                "An error occured while modifying the configuration"
+                            logger.info(
+                                "Configuration written to %s", namefileconfiguration
                             )
-                            logger.error(f"We obtained the error {configuration_error}")
-                            logger.error(
-                                f"We hit the backtrace {traceback.format_exc()} "
+                        except Exception:
+                            logger.exception(
+                                "Writing the configuration received from the assessor failed"
                             )
 
-                    except Exception:
+                    except Exception as relay_error:
                         # We failed to read the configuration file. Trying with the old version for compatibility.
                         try:
-                            logger.debug("old configuration structure")
+                            logger.debug(
+                                "Writing the relay to the temporary configuration failed (%s), trying the old answer format",
+                                relay_error,
+                            )
                             changeconnection(
                                 conffilenametmp(opts.typemachine),
                                 data["data"][1],
@@ -514,24 +556,15 @@ class MUCBot(ClientXMPP):
                                 data["data"][2],
                                 data["data"][3],
                             )
-                        except Exception as configuration_error:
-                            logger.error(
-                                "An error occured while modifying the configuration in old format."
-                            )
-                            logger.error(f"We obtained the error {configuration_error}")
-                            logger.error(
-                                f"The data variable contains the value: {data}"
-                            )
-                            logger.error(
-                                f"We hit the backtrace {traceback.format_exc()} "
+                        except Exception:
+                            logger.exception(
+                                "Writing the relay to the temporary configuration failed in the old answer format too, answer keys: %s",
+                                sorted(data),
                             )
             else:
-                logger.error("The configuration failed.")
                 logger.error(
-                    f"The AES key may be invalid. On this machine, this is configured to use the key {self.config.keyAES32}"
-                )
-                logger.error(
-                    "Please check on the server on the /etc/pulse-xmpp-agent-substitute/assessor_agent.ini.local"
+                    "The assessor did not accept the configuration request: the AES key of this agent (%d characters) may differ from the one in /etc/pulse-xmpp-agent-substitute/assessor_agent.ini.local on the server",
+                    len(str(self.config.keyAES32)),
                 )
 
             # Fin du traitement
@@ -540,8 +573,8 @@ class MUCBot(ClientXMPP):
             # Calcul du temps écoulé
             temps_ecoule = timefin - self.timedebut
             # Log du temps de traitement
-            logger.info(
-                f"The configuration is done. It tooks {temps_ecoule:.2f} seconds"
+            logger.debug(
+                "Leaving the configuration server after %.2f seconds", temps_ecoule
             )
             self.disconnect(wait=1)
 
@@ -593,7 +626,7 @@ class MUCBot(ClientXMPP):
         try:
             er = networkagentinfo("config", "inforegle")
         except Exception as e:
-            logger.error(f"networkagentinfo {traceback.format_exc()}")
+            logger.exception("Collecting the network information of the machine failed")
         er.messagejson["info"] = self.config.information
         for t in er.messagejson["listipinfo"]:
             if t["ipaddress"] == self.config.ipxmpp:
@@ -654,12 +687,12 @@ class MUCBot(ClientXMPP):
             }
 
         except Exception:
-            logger.error(f"dataobj {traceback.format_exc()}")
+            logger.exception("Building the request for the assessor failed")
 
         if self.geodata is not None:
             dataobj["geolocalisation"] = self.geodata.localisation
         else:
-            logger.warning("geolocalisation disabled")
+            logger.debug("Geolocation is disabled, the request carries no location")
         lastusersession = ""
         try:
             lastusersession = os.environ["USERNAME"]
@@ -689,10 +722,6 @@ class MUCBot(ClientXMPP):
         time_connection_ok = time.time()
         # Calcul du temps écoulé
         time_connection = time_connection_ok - self.timedebut
-        # Log du temps de traitement
-        logger.debug(
-            f"The connection to the ejabberd server took {time_connection:.2f} seconds"
-        )
 
     def handle_connection_failed(self, data):
         """
@@ -701,8 +730,12 @@ class MUCBot(ClientXMPP):
         Args:
             data: The event data.
         """
-        logger.error(f"CONNECTION FAILED: {data}")
-        print(f"CONNECTION FAILED: {data}")
+        logger.error(
+            "Connection to the configuration server %s:%s failed: %s",
+            self.config.confserver,
+            self.config.confport,
+            data,
+        )
         loop1 = asyncio.get_event_loop()
         loop1.stop()
 
@@ -713,7 +746,7 @@ class MUCBot(ClientXMPP):
         Args:
             data: The event data.
         """
-        logger.debug("We got disconnected.")
+        logger.debug("Disconnected from the configuration server")
         loop1 = asyncio.get_event_loop()
         loop1.stop()
 
@@ -725,7 +758,9 @@ class MUCBot(ClientXMPP):
             data: The event data.
         """
         logger.debug(
-            f"Configurator connected with jid name {self.config.jidagent} on ({self.config.confserver}:{self.config.confport})"
+            "Connected to the configuration server %s:%s",
+            self.config.confserver,
+            self.config.confport,
         )
 
     async def register(self, iq):
@@ -741,11 +776,20 @@ class MUCBot(ClientXMPP):
         resp["register"]["password"] = self.password
         try:
             await resp.send()
-            logging.info(f"The account {self.boundjid} is created")
+            logger.debug(
+                "Account %s registered on the configuration server", self.boundjid
+            )
         except IqError as e:
-            logging.debug("Could not register account: %s" % e.iq["error"]["text"])
+            logger.warning(
+                "The configuration server refused to register the account %s: %s",
+                self.boundjid,
+                e.iq["error"]["text"],
+            )
         except IqTimeout:
-            logging.error("Could not register account No response from server.")
+            logger.error(
+                "No answer from the configuration server while registering the account %s",
+                self.boundjid,
+            )
             self.disconnect()
 
     def _check_message(self, msg):
@@ -763,7 +807,7 @@ class MUCBot(ClientXMPP):
             msgkey = msg.keys()
             msgfrom = ""
             if "from" not in msgkey:
-                logger.error(f"Stanza message bad format {msg}")
+                logger.warning("Message without sender ignored")
                 return (
                     False,
                     "bad format",
@@ -777,37 +821,36 @@ class MUCBot(ClientXMPP):
                 elif type == "error":
                     # An error has occurred related to a previous message sent
                     # by the sender
-                    logger.error(f"Stanza message from {msgfrom}")
+                    logger.warning("Error message received from %s", msgfrom)
                     self.errorhandlingstanza(msg, msgfrom, msgkey)
                     return False, "error"
                 elif type == "groupchat":
                     # The message is sent in the context of a multi-user chat
                     # environment
-                    logger.error(f"Stanza groupchat message no process {msg} ")
+                    logger.warning("Groupchat message from %s ignored", msgfrom)
                     msg.reply("Thank you, but I do not treat groupchat messages").send()
                     return False, "groupchat"
                 elif type == "headline":
                     # The message is probably generated by an automated service
                     # that delivers or broadcasts content
-                    logger.error(
-                        f"Stanza headline (automated service) message no process {msg} "
-                    )
+                    logger.debug("Headline message from %s ignored", msgfrom)
                     return False, "headline"
                 elif type == "normal":
                     # The message is a single message that is sent outside the context of a one-to-one conversation
                     # "or groupchat, and to which it is expected that the recipient will reply
-                    logger.warning(f"MESSAGE stanza normal {msg}")
+                    logger.warning("Normal message from %s ignored", msgfrom)
                     msg.reply("Thank you, but I do not treat normal messages").send()
                     return False, "normal"
                 else:
-                    logger.error(f"Stanza message type inconu {type}")
+                    logger.warning(
+                        "Message of unknown type %s from %s ignored", type, msgfrom
+                    )
                     return False, "error"
         except Exception as e:
-            logger.error(f"Stanza message bad format {msg}")
-            logger.error(f"{traceback.format_exc()}")
+            logger.exception("Checking a received message failed")
             return False, f"error {str(e)}"
         if "body" not in msgkey:
-            logger.error(f"Stanza message body missing {msg}")
+            logger.warning("Message without body from %s ignored", msgfrom)
             return False, "error body missing"
         return True, "chat"
 
@@ -820,7 +863,6 @@ class MUCBot(ClientXMPP):
             msgfrom: The sender of the message.
             msgkey: The keys of the message.
         """
-        logger.error("child elements message")
         messagestanza = ""
         for t in msgkey:
             if t not in ["error", "lang"]:
@@ -836,7 +878,12 @@ class MUCBot(ClientXMPP):
                     if e != "":
                         messagestanza += "%s : %s\n" % (t, e)
         if messagestanza != "":
-            logger.error(messagestanza)
+            logger.error(
+                "Error message from %s: %s %s",
+                msgfrom,
+                msg["error"]["condition"],
+                msg["error"]["text"],
+            )
 
     # -----------------------------------------------------------------------
     # ---------------------- END analyse strophe xmpp -----------------------
@@ -879,9 +926,8 @@ def createDaemon(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglo
                 print("PID: %d" % pid)
                 os._exit(0)
             doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
-    except OSError as error:
-        logger.error("Unable to fork. Error: %d (%s)" % (error.errno, error.strerror))
-        logger.error("\n%s" % (traceback.format_exc()))
+    except OSError:
+        logger.exception("Starting the configurator in the background failed")
         os._exit(1)
 
 
@@ -901,7 +947,7 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
     try_host_unknown = 0 # Initialisation du compteur de tentatives pour host_unknown
     while try_host_unknown < 5:  # Limitation à 5 host_unknown
         host_unknown = False
-        logger.debug(f"incremente host_unknown et host_unknown compteur connect {host_unknown} {try_host_unknown}")
+        logger.debug("Configuration attempt %d", try_host_unknown + 1)
         try_host_unknown += 1  # Incrémente le compteur
         file_put_contents(
             os.path.join(
@@ -942,8 +988,9 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
         tg = confParameter(optstypemachine)
 
         logger.debug(
-            "Parameter to connect. (%s : %s) on xmpp server."
-            " %s" % (tg.confserver, tg.confport, tg.confserver),
+            "Configuration server set in the agent configuration: %s:%s",
+            tg.confserver,
+            tg.confport,
         )
 
         if optstypemachine.lower() in ["machine"]:
@@ -965,20 +1012,32 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
                 break  # Sort de la boucle si connexion réussie
 
             # Log d'erreur avec tentative et détails
-            logger.error(
-                f"Attempt {attempts + 1}: Connection failed - IP: {ip_server or 'N/A'}, Port: {tg.confport}"
+            logger.warning(
+                "Configuration server %s (address %s) does not answer on port %s, attempt %d",
+                tg.confserver,
+                ip_server or "not resolved",
+                tg.confport,
+                attempts + 1,
             )
 
             attempts += 1  # Incrémente le compteur
             time.sleep(2)  # Pause de 2 secondes entre chaque tentative
         else:
             # Si toutes les tentatives échouent, consigne un log et quitte le programme
-            logger.error("Maximum retry limit reached. Unable to establish a connection.")
+            logger.error(
+                "Configuration server %s:%s unreachable after %d attempts, giving up",
+                tg.confserver,
+                tg.confport,
+                attempts,
+            )
             sys.exit(1)  # Quitte le programme avec un code d'erreur
 
         if tg.agenttype != "relayserver":
-            logger.debug(f"host_unknown et host_unknown compteur connect {host_unknown} {try_host_unknown}")
-            logger.debug(f"connect {ip_server} {tg.confport}")
+            logger.info(
+                "Asking the configuration server %s:%s for a relay",
+                ip_server,
+                tg.confport,
+            )
             xmpp = MUCBot(tg)
             xmpp.register_plugin("xep_0030")  # Service Discovery
             xmpp.register_plugin("xep_0045")  # Multi-User Chat
@@ -992,68 +1051,68 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
             xmpp["xep_0077"].force_registration = True
 
             # Connect to the XMPP server and start processing XMPP
-            logger.debug(f"Connecting to {ip_server}:{tg.confport}")
-            logger.debug(f"The jid for the configuration is : {tg.jidagent}")
-
             xmpp.IP_or_FQDN_connect = ip_server
             xmpp.Port_connect = tg.confport
 
             xmpp.address = (ip_server, int(tg.confport))
-            logger.debug("---------------------------------------------------------------------")
-            logger.debug("----- CONNECTION XMPP CONFIGURATEUR {ip_server}:{tg.confport}   -----")
-            logger.debug("---------------------------------------------------------------------")
-            
+
             # Force TLS configuration before connecting
             xmpp.use_tls = True
             xmpp.use_ssl = False
             xmpp.ca_certs = None
-            logger.debug(f"Pre-connection TLS config: use_tls={xmpp.use_tls}, use_ssl={xmpp.use_ssl}, ca_certs={xmpp.ca_certs}")
 
             # Disable certificate verification - create custom SSL context
             ssl_context = ssl.create_default_context()
             ssl_context.check_hostname = False
             ssl_context.verify_mode = ssl.CERT_NONE
             xmpp.ssl_context = ssl_context
-            logger.debug(f"SSL context: verify_mode={xmpp.ssl_context.verify_mode}, check_hostname={xmpp.ssl_context.check_hostname}")
-            
+
             try:
-                logger.debug("connect TO ")
                 connect_xmpp(xmpp, xmpp.address)
             except Exception as e:
-                logger.error("Connection failed: %s. Retrying..." % e)
-                logger.error("Connection to: IP %s, Port %s." % (ip_server, tg.confport))
+                logger.error(
+                    "Connection to the configuration server %s:%s failed: %s",
+                    ip_server,
+                    tg.confport,
+                    e,
+                )
             try:
                 asyncio.get_event_loop().run_forever()
             except RuntimeError:
-                logger.error("RuntimeError during connection")
+                logger.exception(
+                    "The XMPP loop of the configurator stopped on an error"
+                )
             finally:
                 if host_unknown == False:
-                    logger.debug("bye bye connecteur")
                     namefilebool = os.path.join(
                         os.path.dirname(os.path.realpath(__file__)), "BOOLCONNECTOR"
                     )
                     fichier = open(namefilebool, "w")
                     fichier.close()
                     # xmpp.loop.close()
-                    logger.debug("bye bye connecteur")
+                    logger.debug("Configurator finished, %s written", namefilebool)
                     break  # Quitte la boucle sans executer le while/else d'erreur relay.
     else:
-        logger.debug(
-            "Warning: A relay server holds a Static "
-            "configuration. Do not run configurator agent on relay servers.",
+        logger.error(
+            "No configuration after %d attempts (agent type %s): either the "
+            "configuration server does not know the domain of this agent, or this "
+            "is a relay server, which has a static configuration and must not run "
+            "the configurator",
+            try_host_unknown,
+            tg.agenttype,
         )
         sys.exit(1)  # Quitte le programme avec un code d'erreur
 
 
 if __name__ == "__main__":
     if sys.platform.startswith("linux") and os.getuid() != 0:
-        logging.error("Agent must be running as root")
+        logger.error("The configurator must run as root")
         sys.exit(0)
     elif sys.platform.startswith("win") and isWinUserAdmin() == 0:
-        logging.error("Medulla agent must be running as Administrator")
+        logger.error("The configurator must run as Administrator")
         sys.exit(0)
     elif sys.platform.startswith("darwin") and not isMacOsUserAdmin():
-        logging.error("Medulla agent must be running as root")
+        logger.error("The configurator must run as root")
         sys.exit(0)
 
     optp = OptionParser()
@@ -1089,22 +1148,23 @@ if __name__ == "__main__":
         if opts.typemachine.lower() in ["machine"] and os.path.exists(
             conffilename(opts.typemachine.lower())
         ):
-            logger.error(
-                "The agentconf.ini file does not exist. We add the template file"
+            logger.warning(
+                "The configuration file %s lacks a required section, replacing it with its template",
+                conffilename(opts.typemachine.lower()),
             )
             shutil.copy(
                 conffilename(opts.typemachine.lower()) + ".tpl",
                 conffilename(opts.typemachine.lower()),
             )
-    except Exception as e:
-        logger.error(str(e))
+    except Exception:
+        logger.exception("Reading the agent configuration failed")
 
     mfile = os.path.join(
         os.path.dirname(os.path.realpath(__file__)), "DEBUG_CONNECTION_AGENT"
     )
     if opts.consoledebug or os.path.isfile(mfile) or os.path.isfile(f"{mfile}.txt"):
         tg.levellog = logging.DEBUG
-    format = "%(asctime)s - %(levelname)s - (CONF)%(message)s"
+    format = "%(asctime)s - %(levelname)-5s - (CONF) %(message)s"
     formatter = logging.Formatter(format)
     logging.basicConfig(level=tg.levellog, format=format)
 

@@ -53,7 +53,7 @@ if sys.platform.startswith("linux") or sys.platform.startswith("darwin"):
 elif sys.platform.startswith("win"):
     import win32net
 
-plugin = {"VERSION": "6.5", "NAME": "applicationdeploymentjson", "VERSIONAGENT": "2.0.0", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "6.6", "NAME": "applicationdeploymentjson", "VERSIONAGENT": "2.0.0", "TYPE": "all"}  # fmt: skip
 
 Globaldata = {"port_local": 22}
 logger = logging.getLogger()
@@ -68,7 +68,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
     strjidagent = str(objectxmpp.boundjid.bare)
     if hasattr(objectxmpp.config, "clients_ssh_port"):
         Globaldata["port_local"] = int(objectxmpp.config.clients_ssh_port)
-        logger.debug("Clients SSH port %s" % Globaldata["port_local"])
     try:
         objectxmpp.config.reverseserver_ssh_port
     except BaseException:
@@ -79,20 +78,18 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         objectxmpp.config.pushsubstitutionmethod = "pullrsync"
 
     if objectxmpp.config.agenttype in ["machine"]:
-        logger.debug("###################################################")
-        logger.debug("call %s from %s" % (plugin, message["from"]))
-        logger.debug("###################################################")
-        logger.debug("#################AGENT MACHINE#####################")
-        logger.debug("###################################################")
         if "portreversessh" in data:
             objectxmpp.config.reverseserver_ssh_port = data["portreversessh"]
         # If actionscheduler is set, the message comes from master to specify what to do
         # between: run, abandonmentdeploy and pause
         if "actionscheduler" in data:
             if data["actionscheduler"] == "run":
-                logger.debug("RUN DEPLOY")
                 sessioninfo = objectxmpp.Deploybasesched.get(sessionid)
                 if sessioninfo == "":
+                    logger.error(
+                        "Deferred deployment %s cannot run: session data missing",
+                        sessionid,
+                    )
                     objectxmpp.xmpplog(
                         '<span class="log_err">Package delayed execution error : session missing</span>',
                         type="deploy",
@@ -266,7 +263,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 and message["body"]["msgstate"]["msg"].startswith("end error")
             ):
                 if message["body"]["msgstate"]["quitonerror"]:
-                    logger.debug("Quit session %s on error " % sessionid)
+                    logger.debug(
+                        "Deployment session %s closed after a package error",
+                        sessionid,
+                    )
                     objectxmpp.xmpplog(
                         '<span class="log_err">Package execution error</span>',
                         type="deploy",
@@ -318,7 +318,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             # signal deploy terminate si session n'ai pas dans back_to_deploy
             if sessionid not in objectxmpp.back_to_deploy:
                 # Deployment to finish here.
-                logger.debug("termine la session %s" % sessionid)
+                logger.debug("Deployment session %s closed", sessionid)
                 objectxmpp.xmpplog(
                     "DEPLOYMENT TERMINATE",
                     type="deploy",
@@ -408,8 +408,9 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 )
                 del data["descriptor"]["info"]["Dependency"]
                 logger.debug(
-                    "Dependency deployement %s"
-                    % (objectxmpp.back_to_deploy[sessionid]["Dependency"])
+                    "Deployment %s has dependencies to deploy: %s",
+                    sessionid,
+                    objectxmpp.back_to_deploy[sessionid]["Dependency"],
                 )
                 # global information to keep for this session
 
@@ -457,8 +458,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         objectxmpp.back_to_deploy[sessionid]["command_parameters"] = data[
                             "parameters"
                         ]
-            except Exception as e:
-                logger.error(str(e))
+            except Exception:
+                logger.exception(
+                    "Failed to record the dependencies of deployment %s", sessionid
+                )
 
         if (
             sessionid in objectxmpp.back_to_deploy
@@ -470,9 +473,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 # If we do not have these data global has all the dislocation we add them.
                 # Son applique a la dependence les proprietes du packages
                 if "ipmachine" not in data:
-                    logger.debug(
-                        "addition global informations for deploy mode push dependency"
-                    )
                     data["ipmachine"] = objectxmpp.back_to_deploy[sessionid][
                         "ipmachine"
                     ]
@@ -598,8 +598,9 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     )
                     data["plan"] = strdeploypack
                     logger.debug(
-                        "Dependencies list %s"
-                        % (objectxmpp.back_to_deploy[sessionid]["Dependency"])
+                        "Deployment %s plan, in order: %s",
+                        sessionid,
+                        ", ".join(strdeploypack),
                     )
                     firstinstall = objectxmpp.back_to_deploy[sessionid][
                         "Dependency"
@@ -625,14 +626,15 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     ]
                     utils.save_back_to_deploy(objectxmpp.back_to_deploy)
             #########################################################
-            except Exception as e:
-                logger.error(str(e))
+            except Exception:
+                logger.exception(
+                    "Failed to prepare the dependency plan of deployment %s", sessionid
+                )
 
         if sessionid in objectxmpp.back_to_deploy:
             # Necessary datas are added.
             # If one has not in data this information is added.
             if "ipmachine" not in data:
-                logger.debug("addition global informations for deploy")
                 data["ipmachine"] = objectxmpp.back_to_deploy[sessionid]["ipmachine"]
                 data["ipmaster"] = objectxmpp.back_to_deploy[sessionid]["ipmaster"]
                 data["iprelay"] = objectxmpp.back_to_deploy[sessionid]["iprelay"]
@@ -672,6 +674,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
 
         # Check if the descriptor is complete
         if "descriptor" in data and "advanced" not in data:
+            logger.error(
+                "Deployment %s aborted: advanced section missing in the descriptor",
+                sessionid,
+            )
             objectxmpp.xmpplog(
                 '<span class="log_err">Abort deployement section avanced missing in descriptor</span>',
                 type="deploy",
@@ -706,6 +712,12 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
 
         if "stepcurrent" not in datasend["data"]:
             if not cleandescriptor(data):
+                logger.error(
+                    "Deployment of package %s aborted, session %s: no sequence for system %s",
+                    package_label(data),
+                    sessionid,
+                    sys.platform,
+                )
                 objectxmpp.xmpplog(
                     '<span class="log_err">Descriptor error: descriptor for OS %s missing</span>'
                     % sys.platform,
@@ -803,7 +815,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         "hash_info" in data["descriptor"]["info"]
                         and data["descriptor"]["info"]["hash_info"]["url"] != ""
                     ):
-                        logger.debug("----------Download file using CDN----------")
+                        logger.debug(
+                            "Deployment %s downloads package %s from the CDN",
+                            sessionid,
+                            data.get("name", ""),
+                        )
 
                         if objectxmpp.back_to_deploy:
                             if not "hash_info" in data["descriptor"]["info"]:
@@ -840,7 +856,12 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         cmdmode="rsync",
                     )
                 if not recupfile:
-                    logger.debug("Error Pull method transfert file")
+                    logger.error(
+                        "Deployment of package %s failed, session %s: files not downloaded with method %s",
+                        package_label(data),
+                        sessionid,
+                        data["methodetransfert"],
+                    )
                     datasend = {
                         "action": "result" + action,
                         "sessionid": sessionid,
@@ -929,19 +950,18 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 try:
                     objectxmpp.Deploybasesched.put(sessionid, json.dumps(datasend))
                     objectxmpp.Deploybasesched.close()
-                except Exception as e:
-                    logger.error(f"Problem when inserting data in SQLite base: {e}")
+                except Exception:
+                    logger.exception(
+                        "Failed to store deferred deployment %s in the local database",
+                        sessionid,
+                    )
         else:
             objectxmpp.session.sessionsetdata(
                 sessionid, datasend
             )  # save data in session
             # grafcet will use the session
             grafcetdeploy.grafcet(objectxmpp, datasend)
-            logger.debug("outing graphcet phase1")
     else:
-        logger.debug("###################################################")
-        logger.debug("##############AGENT RELAY SERVER###################")
-        logger.debug("###################################################")
         title = data.get("title", "")
         if "-@convergence@-" in title:
             if "advanced" not in data:
@@ -950,10 +970,16 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 data["advanced"]["paramdeploy"] = {}
             if title.startswith("Uninstall"):
                 data["advanced"]["paramdeploy"]["section"] = "uninstall"
-                logger.debug("Convergence uninstall detected, forcing section to 'uninstall'")
+                logger.debug(
+                    "Deployment %s is a convergence uninstall, section set to uninstall",
+                    sessionid,
+                )
             else:
                 data["advanced"]["paramdeploy"]["section"] = "install"
-                logger.debug("Convergence install detected, forcing section to 'install'")
+                logger.debug(
+                    "Deployment %s is a convergence install, section set to install",
+                    sessionid,
+                )
 
         if (
             "advanced" in data
@@ -992,7 +1018,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
 
         # START QUICK DEPLOY###########################################
         # self.mutex
-        # logger.debug("%s"%json.dumps(data, indent=4))
         namefolder = None
         msgdeploy = []
 
@@ -1042,7 +1067,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             )
 
         if "descriptor" in data and "advanced" not in data:
-            logger.debug("DEPLOYMENT ABORTED: ADVANCED DESCRIPTOR MISSING")
+            logger.error(
+                "Deployment %s aborted: advanced section missing in the descriptor",
+                sessionid,
+            )
             objectxmpp.xmpplog(
                 '<span class="log_err">Deployment aborted: section key "avanced" missing</span>',
                 type="deploy",
@@ -1224,10 +1252,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         )
 
                         logger.debug(
-                            "List of concurrent deployments: %s"
-                            % json.dumps(
-                                objectxmpp.concurrentquickdeployments, indent=4
-                            )
+                            "Quick deployment %s sent to %s, %s quick deployments running",
+                            sessionid,
+                            data["jidmachine"],
+                            len(objectxmpp.concurrentquickdeployments),
                         )
                         return
             # END QUICK DEPLOY###########################################
@@ -1308,10 +1336,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 ):
                     # determination of ARS that deploy
                     data["cluster"] = strjidagent
-                    logger.debug(
-                        "list ARS concurent : %s"
-                        % objectxmpp.jidclusterlistrelayservers
-                    )
 
                     levelchoisie = (
                         objectxmpp.levelcharge["charge"]
@@ -1333,12 +1357,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                             arsselection = str(ars)
                     if arsselection != strjidagent:
                         logger.debug(
-                            "Charge ARS ( %s ) is %s"
-                            % (strjidagent, objectxmpp.levelcharge["charge"])
-                        )
-                        logger.debug(
-                            "DISPACHE VERS AUTRE ARS POUR LE DEPLOIEMENT : %s (charge level distant is : %s) "
-                            % (arsselection, levelchoisie)
+                            "Deployment %s handed over to relay %s with load %s, local load is %s",
+                            sessionid,
+                            arsselection,
+                            levelchoisie,
+                            objectxmpp.levelcharge["charge"],
                         )
                     # modify descriptor for new ARS
                     data["jidrelay"] = str(arsselection)
@@ -1383,8 +1406,9 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
 
                 if "cluster" in data and data["cluster"] != strjidagent:
                     logger.debug(
-                        "Cluster [ARS %s delegating deployment to ARS %s]"
-                        % (data["cluster"], strjidagent)
+                        "Deployment %s received from relay %s of the cluster",
+                        sessionid,
+                        data["cluster"],
                     )
                     # waitt master log start deploy
                     time.sleep(2)
@@ -1405,7 +1429,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     )
                 try:
                     if not objectxmpp.session.isexist(sessionid):
-                        logger.debug("creation session %s" % sessionid)
                         data["pushinit"] = False
                         objectxmpp.session.createsessiondatainfo(
                             sessionid, datasession=data, timevalid=180
@@ -1449,8 +1472,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         try:
                             del data["descriptor"]["metaparameter"]
                         except Exception as e:
-                            logger.warning(str(e))
-                            logger.error("\n%s" % (traceback.format_exc()))
+                            logger.debug(
+                                "Deployment %s has no metaparameter to remove before spooling: %s",
+                                sessionid,
+                                e,
+                            )
                         msglevelspoolig = '<span class="log_warn">Spooling the deployment in queue</span>'
                         objectxmpp.xmpplog(
                             msglevelspoolig,
@@ -1509,9 +1535,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                             touser="",
                         )
                         return
-                except Exception as e:
-                    logger.debug("error setfifo : %s" % str(e))
-                    logger.error("\n%s" % (traceback.format_exc()))
+                except Exception:
+                    logger.exception(
+                        "Deployment %s dropped: failed to spool it", sessionid
+                    )
                     # if not return deploy continue
                     return
 
@@ -1639,10 +1666,15 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         else:
                             data["methodetransfert"] = "pulldirect"
                             logger.warning(
-                                "check typo parameters pushsubstitutionmethod conf file applicationdeploymentjson.ini"
+                                "Unknown pushsubstitutionmethod %s in applicationdeploymentjson.ini, pulldirect used for deployment %s",
+                                objectxmpp.config.pushsubstitutionmethod,
+                                sessionid,
                             )
                     except BaseException:
-                        logger.warning("check parameters pushsubstitutionmethod")
+                        logger.warning(
+                            "Parameter pushsubstitutionmethod unreadable, pulldirect used for deployment %s",
+                            sessionid,
+                        )
                         data["methodetransfert"] = "pulldirect"
                     objectxmpp.xmpplog(
                         '<span class="log_warn">Push method impossible. Machine is either behind nat or SSH server is not running. Forcing %s method</span>'
@@ -1688,7 +1720,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 mto=data["jidmachine"], mbody=json.dumps(transfertdeploy), mtype="chat"
             )
             if not objectxmpp.session.isexist(sessionid):
-                logger.debug("creation session %s" % sessionid)
                 objectxmpp.session.createsessiondatainfo(
                     sessionid, datasession=transfertdeploy, timevalid=180
                 )
@@ -1798,6 +1829,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         raise
                     timeattente = timeattente + 1
                 except Exception:
+                    logger.error(
+                        "Deployment %s aborted: reverse SSH tunnel on port %s not established",
+                        sessionid,
+                        remoteport,
+                    )
                     cleandescriptor(data)
                     datalog = {
                         "action": "result%s" % action,
@@ -1851,7 +1887,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             # create a message with the deploy sessionid.
             # action will be a call to a plugin info request here the folder_packages
             # le resultat de cet appel est un appel a plugin_applicationdeploymentjson.py avec meme sessionid et info du directory
-            # logger.debug("search directory pakage flolder from AM")
             askinfo(
                 data["jidmachine"],
                 sessionid,
@@ -1861,34 +1896,22 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             )
         else:
             # The session exists
-            logger.debug("THE SESSION EXISTS")
             objsession = objectxmpp.session.sessionfromsessiondata(sessionid)
             data_in_session = objsession.getdatasession()
 
             if "step" not in data:
-                logger.debug("STEP NOT")
                 # if 'keyinstall' in data and data['keyinstall'] is True:
                 # We manage the message condition installation key
-                # logger.debug("keyinstall in true")
                 # data_in_session['keyinstall'] = True
                 # objsession.setdatasession(data_in_session)
 
                 if "actiontype" in data and data["actiontype"] == "requestinfo":
                     if "folders_packages" in data:
                         data_in_session["folders_packages"] = data["folders_packages"]
-                        logger.debug(
-                            "folders_packages client machine %s"
-                            % data_in_session["folders_packages"]
-                        )
                     if "cpu_arch" in data:
                         data_in_session["cpu_arch"] = data["cpu_arch"]
-                        logger.debug(
-                            "cpu architecture client machine %s"
-                            % data_in_session["cpu_arch"]
-                        )
                     if "os" in data:
                         data_in_session["os"] = data["os"]
-                        logger.debug("os client machine %s" % data_in_session["os"])
                         data_in_session["os_version"] = data["os_version"]
                         # set  user ssh
                         if data_in_session["os"].lower().startswith("darwin"):
@@ -1908,6 +1931,13 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                                 )
                         elif data_in_session["os"].startswith("darwin"):
                             data_in_session["rsyncpath"] = "rsync"
+                    logger.debug(
+                        "Deployment %s target machine answered: system %s, architecture %s, package folder %s",
+                        sessionid,
+                        data_in_session.get("os"),
+                        data_in_session.get("cpu_arch"),
+                        data_in_session.get("folders_packages"),
+                    )
                     # information set in session data
                     objsession.setdatasession(data_in_session)
 
@@ -1918,7 +1948,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 ):
                     # termine deploy on error
                     # We do not know folders_packages
-                    logger.debug("DEPLOYMENT ABORTED: FOLDERS_PACKAGE MISSING")
+                    logger.error(
+                        "Deployment %s aborted: the machine did not give its package folder or its system",
+                        sessionid,
+                    )
                     objectxmpp.xmpplog(
                         '<span class="log_err">Deployment error: The folders_packages is missing</span>',
                         type="deploy",
@@ -1987,7 +2020,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     ).search()
                 )
                 # Install packages
-                # logger.debug("#################LIST PACKAGE DEPLOY SESSION #######################")
                 # saves the list of packages to be transferred in the session.
                 data_in_session["transferfiles"] = [
                     x for x in list(list_of_deployment_packages) if x != ""
@@ -1997,7 +2029,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 # to make this call we prepare a message with the current session.
                 # on the message ['step'] of the message or resume processing.
                 # here data ['step'] = "transferfiles"
-                logger.debug("Next step: transfer phase")
+                logger.debug(
+                    "Deployment %s has %s packages to transfer",
+                    sessionid,
+                    len(data_in_session["transferfiles"]),
+                )
                 # call for aller step suivant transfert file
                 msg_self_call = create_message_self_for_transfertfile(sessionid)
                 objectxmpp.send_message(
@@ -2007,8 +2043,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 ########## session transfer file ##########
                 # analysis of the resume variable (step)
                 if data["step"] == "transferfiles":
-                    logger.debug("SESSION TRANSFERT PACKAGES")
-
                     if (
                         "transferfiles" in data_in_session
                         and len(data_in_session["transferfiles"]) != 0
@@ -2023,8 +2057,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         # The transferred package is excluded from the list of
                         # future packages to install
                         objsession.setdatasession(data_in_session)
-                        logger.debug("SEND COMMANDE")
-                        logger.debug("TRANSFERT PACKAGE from %s" % pathin)
                         # The rsync command will have this form
                         packuuid = os.path.basename(pathin)
                         if (
@@ -2206,7 +2238,12 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                             else:
                                 objectxmpp.config.pushmethod = "rsync"
                                 cmdexec = cmdrsync
-                            logger.debug("tranfert cmd :\n %s" % cmdexec)
+                            logger.debug(
+                                "Deployment %s transfers package %s with command %s",
+                                sessionid,
+                                packuuid,
+                                cmdexec,
+                            )
                             objectxmpp.xmpplog(
                                 "Command : " + cmdexec,
                                 type="deploy",
@@ -2241,6 +2278,13 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                             removeresource(data_in_session, objectxmpp, sessionid)
 
                         if obcmd["code"] != 0:
+                            logger.error(
+                                "Deployment %s aborted: transfer of package %s to %s failed with code %s",
+                                sessionid,
+                                packuuid,
+                                data_in_session["jidmachine"],
+                                obcmd["code"],
+                            )
                             objectxmpp.xmpplog(
                                 '<span class="log_err">%s Transfer error : %s </span>'
                                 % (objectxmpp.config.pushmethod, obcmd["result"]),
@@ -2337,7 +2381,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                                 fromuser="ARS %s" % strjidagent,
                                 touser="",
                             )
-                        logger.debug("CALL FOR NEXT PACKAGE")
                         # call for aller step suivant
                         objectxmpp.send_message(
                             mto=strjidagent,
@@ -2348,7 +2391,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         )
                     else:
                         # Creation of the message from depoy to machine
-                        logger.debug("APPEL PLUGIN FOR DEPLOY ON MACHINE")
+                        logger.debug(
+                            "Deployment %s transfers done, descriptor sent to %s",
+                            sessionid,
+                            data_in_session["jidmachine"],
+                        )
                         ARSremovereversessh(
                             objectxmpp,
                             strjidagent,
@@ -2439,7 +2486,9 @@ def changown_dir_of_file(dest, nameuser=None):
                 for fname in filenames:
                     os.chown(os.path.join(dirpath, fname), uid, gid)
         except Exception as e:
-            logger.error("%s changown_dir_of_file : %s" % (dest, str(e)))
+            logger.error(
+                "Failed to give package folder %s to user %s: %s", dest, nameuser, e
+            )
     elif sys.platform.startswith("win"):
         try:
             check_output(
@@ -2453,12 +2502,19 @@ def changown_dir_of_file(dest, nameuser=None):
                 stderr=STDOUT,
             )
 
-        except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+        except Exception:
+            logger.exception(
+                "Failed to give package folder %s to user %s", dest, nameuser
+            )
 
 
 def install_key_by_iq(objectxmpp, tomachine, sessionid, fromrelay):
-    logger.debug("Install ARS key in authorized_keys on client machine")
+    logger.debug(
+        "Deployment %s installs the key of relay %s on machine %s",
+        sessionid,
+        fromrelay,
+        tomachine,
+    )
 
     objectxmpp.xmpplog(
         "Install ARS key in authorized_keys on client machine",
@@ -2499,6 +2555,12 @@ def install_key_by_iq(objectxmpp, tomachine, sessionid, fromrelay):
     try:
         key = utils.get_relayserver_pubkey("root")
     except IOError as e:
+        logger.error(
+            "Deployment %s cannot install the key of relay %s: public key unreadable: %s",
+            sessionid,
+            fromrelay,
+            e,
+        )
         msg = []
         msg.append(
             "The public key /root/.ssh/id_rsa.pub is missing on the ARS %s" % fromrelay
@@ -2538,13 +2600,13 @@ def install_key_by_iq(objectxmpp, tomachine, sessionid, fromrelay):
     msglogbool = False
     if "ret" in resultiq and resultiq["ret"] != 0:
         logger.error(
-            "Install of relay server key %s on machine %s" % (fromrelay, tomachine)
+            "Deployment %s failed to install the key of relay %s on machine %s: %s",
+            sessionid,
+            fromrelay,
+            tomachine,
+            resultiq.get("data", {}).get("msg_error", "no error detail"),
         )
         if "data" in resultiq and "msg_error" in resultiq["data"]:
-            logger.error(
-                "Error description : %s"
-                % json.dumps(resultiq["data"]["msg_error"], indent=4)
-            )
             objectxmpp.xmpplog(
                 "Error on machine %s" % resultiq["data"]["msg_error"],
                 type="deploy",
@@ -2558,8 +2620,11 @@ def install_key_by_iq(objectxmpp, tomachine, sessionid, fromrelay):
         msglogbool = True
     if "err" in resultiq:
         logger.error(
-            "Install ARS key %s on machine %s timed out %s"
-            % (fromrelay, tomachine, time_out_install_key)
+            "Deployment %s got no answer in %s seconds while installing the key of relay %s on machine %s",
+            sessionid,
+            time_out_install_key,
+            fromrelay,
+            tomachine,
         )
         msglogbool = True
     if msglogbool:
@@ -2567,7 +2632,6 @@ def install_key_by_iq(objectxmpp, tomachine, sessionid, fromrelay):
             "Check why we cannot install the ars %s "
             "keys on the machine %s" % (fromrelay, tomachine)
         )
-        logger.error(msgerror)
         objectxmpp.xmpplog(
             msgerror,
             type="deploy",
@@ -2733,7 +2797,6 @@ def takeresource(datasend, objectxmpp, sessionid):
     else:
         datasendl = datasend
 
-    logger.debug("Taking resource : %s" % datasendl["data"]["jidrelay"])
     msgresource = {
         "action": "cluster",
         "sessionid": sessionid,
@@ -2770,7 +2833,6 @@ def removeresource(datasend, objectxmpp, sessionid):
         datasendl["data"] = datasend
     else:
         datasendl = datasend
-    logger.debug("Restoring resource : %s" % datasendl["data"]["jidrelay"])
     msgresource = {
         "action": "cluster",
         "sessionid": sessionid,
@@ -2801,16 +2863,27 @@ def removeresource(datasend, objectxmpp, sessionid):
     return datasend
 
 
+def package_label(data):
+    try:
+        label = data["descriptor"]["info"]["name"]
+    except (KeyError, TypeError):
+        label = ""
+    return label or data.get("name", "")
+
+
 def initialisesequence(datasend, objectxmpp, sessionid):
     strjidagent = str(objectxmpp.boundjid.bare)
     datasend["data"]["stepcurrent"] = 0  # step initial
     if not objectxmpp.session.isexist(sessionid):
-        logger.debug("creation session %s" % sessionid)
         objectxmpp.session.createsessiondatainfo(
             sessionid, datasession=datasend["data"], timevalid=180
         )
-        logger.debug("update object backtodeploy")
-    logger.debug("start call grafcet (initiation)")
+    logger.info(
+        "Deployment of package %s (%s) started, session %s",
+        package_label(datasend["data"]),
+        datasend["data"]["name"],
+        sessionid,
+    )
     objectxmpp.xmpplog(
         "Starting package execution : %s" % datasend["data"]["name"],
         type="deploy",
@@ -2823,7 +2896,6 @@ def initialisesequence(datasend, objectxmpp, sessionid):
         fromuser=datasend["data"]["advanced"]["login"],
     )
 
-    logger.debug("start call grafcet (initiation)")
     if (
         "data" in datasend
         and "descriptor" in datasend["data"]
@@ -2858,16 +2930,22 @@ def initialisesequence(datasend, objectxmpp, sessionid):
                         fromuser=str(datasend["data"]["advanced"]["login"]),
                     )
                 else:
-                    logger.warning("nanme missing for info launcher command of kiosk")
+                    logger.warning(
+                        "Kiosk launcher of package %s not linked to a name: package name empty, session %s",
+                        id_package,
+                        sessionid,
+                    )
             else:
-                logger.warning("id package missing for info launcher command of kiosk")
+                logger.warning(
+                    "Kiosk launcher of package %s not registered: package path empty, session %s",
+                    datasend["data"]["name"],
+                    sessionid,
+                )
         except BaseException:
-            logger.error("launcher command of kiosk")
-            logger.error("\n%s" % (traceback.format_exc()))
-    else:
-        logger.warning("launcher command missing for kiosk")
+            logger.exception(
+                "Failed to register the kiosk launcher of deployment %s", sessionid
+            )
     grafcetdeploy.grafcet(objectxmpp, datasend)
-    logger.debug("outing graphcet end initiation")
 
 
 def curlgetdownloadfile(
@@ -2905,9 +2983,6 @@ def pull_package_transfert_rsync(
     """
     # call function from agent machine
     """
-    logger.info("###################################################")
-    logger.info("pull_package_transfert_rsync : " + cmdmode)
-    logger.info("###################################################")
     scp_limit_rate_ko = ""
     rsync_limit_rate_ko = ""
     if (
@@ -3001,6 +3076,12 @@ def pull_package_transfert_rsync(
             date=None,
             fromuser=datasend["data"]["advanced"]["login"],
         )
+        logger.debug(
+            "Deployment %s pulls package %s with command %s",
+            sessionid,
+            packagename,
+            cmdexec,
+        )
         obj = utils.simplecommand(cmdexec)
 
         if obj["code"] != 0:
@@ -3039,7 +3120,9 @@ def pull_package_transfert_rsync(
         error = False
         return True
     except Exception:
-        logger.error("\n%s" % (traceback.format_exc()))
+        logger.exception(
+            "Deployment %s failed to pull its package with %s", sessionid, cmdmode
+        )
         error = True
         return False
     finally:
@@ -3075,9 +3158,9 @@ def recuperefile(datasend, objectxmpp, ippackage, portpackage, sessionid):
             dest = os.path.join(datasend["data"]["pathpackageonmachine"], filepackage)
             urlfile = curlurlbase + filepackage
 
-            logger.info("###################################################")
-            logger.info("URL for downloading package using curl : " + urlfile)
-            logger.info("###################################################")
+            logger.debug(
+                "Deployment %s downloads %s to %s", sessionid, urlfile, dest
+            )
             try:
                 if (
                     "limit_rate_ko" in datasend["data"]["descriptor"]["info"]
@@ -3113,9 +3196,10 @@ def recuperefile(datasend, objectxmpp, ippackage, portpackage, sessionid):
                     dest, urlfile, insecure=True, limit_rate_ko=limit_rate_ko
                 )
                 changown_dir_of_file(dest)  # owner pulseuser.
-            except Exception as e:
-                logger.error("\n%s" % (traceback.format_exc()))
-                logger.debug(str(e))
+            except Exception:
+                logger.exception(
+                    "Deployment %s failed to download %s", sessionid, urlfile
+                )
                 objectxmpp.xmpplog(
                     '<span class="log_err">Transfer error : curl download [%s] package file: %s</span>'
                     % (curlurlbase, filepackage),
@@ -3161,14 +3245,18 @@ def check_hash(objectxmpp, data):
     try:
         file_hash = hashlib.new(hash_type)
     except:
-        logger.error("Wrong hash type")
+        logger.error(
+            "Package %s cannot be checked: unknown hash type %s",
+            os.path.basename(data["pathpackageonmachine"]),
+            hash_type,
+        )
 
     for file_package in sorted(data["packagefile"]):
         with open(os.path.join(dest, file_package), "rb") as _file:
             try:
                 file_hash = hashlib.new(hash_type)
             except:
-                logging.error("Wrong hash type")
+                pass
             file_block = _file.read(
                 BLOCK_SIZE
             )  # Read from the file. Take in the amount declared above
@@ -3182,7 +3270,7 @@ def check_hash(objectxmpp, data):
     try:
         file_hash = hashlib.new(hash_type)
     except:
-        logger.error("Wrong hash type")
+        pass
     file_hash.update(concat_hash)
     concat_hash = file_hash.hexdigest()
 
@@ -3291,7 +3379,9 @@ def recuperefilecdn(datasend, objectxmpp, sessionid):
                 + quote(urlobject.path)
             )
             token = datasend["data"]["descriptor"]["info"]["hash_info"]["token"]
-            logger.debug("URL for downloading package using curl : " + urlfile)
+            logger.debug(
+                "Deployment %s downloads %s to %s", sessionid, urlfile, dest
+            )
             try:
                 if (
                     "limit_rate_ko" in datasend["data"]["descriptor"]["info"]
@@ -3387,10 +3477,9 @@ def recuperefilecdn(datasend, objectxmpp, sessionid):
                         fromuser=datasend["data"]["advanced"]["login"],
                     )
                 changown_dir_of_file(dest)  # owner pulseuser.
-            except Exception as e:
-                logger.error("\n%s" % (traceback.format_exc()))
-                logger.error(
-                    "Traceback from downloading package via libcurl: %s" % str(e)
+            except Exception:
+                logger.exception(
+                    "Deployment %s failed to download %s", sessionid, urlfile
                 )
                 objectxmpp.xmpplog(
                     '<span class="log_err">Transfer error : curl download [%s] package file: %s</span>'
@@ -3421,7 +3510,11 @@ def recuperefilecdn(datasend, objectxmpp, sessionid):
     _check_hash = check_hash(objectxmpp, datasend["data"])
     if _check_hash != datasend["data"]["hash"]["global"]:
         shutil.rmtree(datasend["data"]["pathpackageonmachine"])
-        logger.error("HASH INVALID - ABORT DEPLOYMENT")
+        logger.error(
+            "Deployment of package %s aborted, session %s: downloaded files do not match the expected hash",
+            package_label(datasend["data"]),
+            sessionid,
+        )
         objectxmpp.xmpplog(
             '<span class="log_err">Package delayed : hash invalid</span>',
             type="deploy",
@@ -3459,6 +3552,7 @@ def signalendsessionforARS(datasend, objectxmpp, sessionid, error=False):
             mbody=json.dumps(msgsessionend),
             mtype="chat",
         )
-    except Exception as e:
-        logger.debug(str(e))
-        logger.error("\n%s" % (traceback.format_exc()))
+    except Exception:
+        logger.exception(
+            "Failed to tell the relay that deployment %s is over", sessionid
+        )

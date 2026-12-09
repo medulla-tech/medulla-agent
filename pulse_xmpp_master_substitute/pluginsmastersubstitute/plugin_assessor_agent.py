@@ -965,10 +965,17 @@ def Algorithm_Rule_Attribution_Agent_Relay_Server(
 
 def msg_log(msg_header, hostname, user, result, objectxmpp, data):
     if data["machine"].split(".")[0] in objectxmpp.assessor_agent_showinfomachine:
+        # result is [ip, port, jid, urlguacamole], or -1 when no relay is found
+        if isinstance(result, (list, tuple)):
+            relay = list(result[:3])
+        elif result is None or isinstance(result, int):
+            relay = result
+        else:
+            relay = type(result).__name__
         logger.info(
             "%s Rule selects "
             "the relay server for machine "
-            "%s user %s \n %s" % (msg_header, hostname, user, result)
+            "%s user %s \n %s" % (msg_header, hostname, user, relay)
         )
         pass
 
@@ -1011,7 +1018,6 @@ def displayData(objectxmpp, data):
         logger.info("agenttype : %s" % data["agenttype"])
         if "moderelayserver" in data:
             logger.info("mode relay server : %s" % data["moderelayserver"])
-        logger.info("baseurlguacamole : %s" % data["baseurlguacamole"])
         logger.info("xmppmask : %s" % data["xmppmask"])
         logger.info("subnetxmpp : %s" % data["subnetxmpp"])
         logger.info("xmppbroadcast : %s" % data["xmppbroadcast"])
@@ -1120,7 +1126,7 @@ def read_conf_assessor(objectxmpp):
                     for keyAES32items in objectxmpp.assessor_agent_keyAES32:
                         if len(keyAES32items) != 32:
                             logger.warning(
-                                "parameter taille keyAES32 %s" % keyAES32items
+                                "parameter taille keyAES32 %s" % len(keyAES32items)
                             )
                             objectxmpp.assessor_agent_errorconf = True
             else:

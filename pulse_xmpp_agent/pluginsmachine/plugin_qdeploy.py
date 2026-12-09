@@ -19,7 +19,7 @@ elif sys.platform.startswith("win"):
 
 import tempfile
 
-plugin = {"VERSION": "2.1", "NAME": "qdeploy", "VERSIONAGENT": "2.0.0", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "2.2", "NAME": "qdeploy", "VERSIONAGENT": "2.0.0", "TYPE": "machine"}  # fmt: skip
 
 logger = logging.getLogger()
 DEBUGPULSEPLUGIN = 25
@@ -44,7 +44,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         )
         # install le package
         # creation du repertoire pour mettre le package.
-        logger.debug("%s" % json.dumps(data, indent=4))
         if "namepackage" in data:
             namefolder = data["namepackage"]
         elif "descriptor" in data and "path" in data["descriptor"]:
@@ -58,7 +57,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         elif "path" in data:
             namefolder = os.path.basename(data["path"])
         else:
-            logger.error("Error name folder")
+            logger.error(
+                "Quick deployment %s dropped: package folder name missing in the message",
+                sessionid,
+            )
             # to do send message de fin de deployement sur error
             return
         # creation session
@@ -77,11 +79,16 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         elif "parameters" in data:
             datasend["data"]["command_parameters"] = data["parameters"]
         packagedir = os.path.join(managepackage.managepackage.packagedir(), namefolder)
-        logger.debug("packagedir %s" % packagedir)
         # "filebase64":
         filetmp = os.path.join(tempfile.gettempdir(), "%s.gz" % namefolder)
         # ecrit file gz
-        logger.debug("create file %s" % filetmp)
+        logger.debug(
+            "Quick deployment %s received package %s, %s base64 characters, extracted to %s",
+            sessionid,
+            namefolder,
+            len(data.get("filebase64", "")),
+            packagedir,
+        )
         objectxmpp.xmpplog(
             '<span class="log_ok">Transfer complete</span>',
             type="deploy",
@@ -112,6 +119,12 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 fromuser=datasend["data"]["advanced"]["login"],
             )
         else:
+            logger.error(
+                "Quick deployment %s aborted: archive %s of package %s could not be extracted",
+                sessionid,
+                filetmp,
+                namefolder,
+            )
             objectxmpp.xmpplog(
                 '<span class="log_err">Package execution cancelled: extraction error</span>',
                 type="deploy",
@@ -143,6 +156,12 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         )
         # on prepare sequence en fonction de l'os.
         if not cleandescriptor(datasend["data"]):
+            logger.error(
+                "Quick deployment %s aborted: package %s has no sequence for system %s",
+                sessionid,
+                namefolder,
+                sys.platform,
+            )
             objectxmpp.xmpplog(
                 '<span class="log_err">Descriptor error: This package is not intended for the OS of the machine. %s</span>'
                 % sys.platform,
@@ -167,8 +186,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 fromuser=datasend["data"]["advanced"]["login"],
             )
             return
-        logger.debug("package sequence : %s" % json.dumps(datasend, indent=4))
-
         objectxmpp.session.createsessiondatainfo(
             sessionid, datasession=datasend["data"], timevalid=180
         )
@@ -184,6 +201,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             try:
                 initialisesequence(datasend, objectxmpp, sessionid)
             except Exception as e:
+                logger.exception(
+                    "Quick deployment %s of package %s failed to start",
+                    sessionid,
+                    package_label(datasend["data"]),
+                )
                 objectxmpp.xmpplog(
                     '<span class="log_err">Error initializing grafcet %s</span>'
                     % str(e),
@@ -208,7 +230,6 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     fromuser=datasend["data"]["advanced"]["login"],
                 )
                 return
-            logger.debug("outing graphcet phase1")
         else:
             # schedule deployment
             objectxmpp.xmpplog(
@@ -246,9 +267,6 @@ def cleandescriptor(datasend):
                 "sequence"
             ]
             del datasend["descriptor"]["linux"]
-            logger.debug(
-                "datasend is cleandescriptor %s" % json.dumps(datasend, indent=4)
-            )
         except BaseException:
             return False
 
@@ -288,16 +306,27 @@ def cleandescriptor(datasend):
     return True
 
 
+def package_label(data):
+    try:
+        label = data["descriptor"]["info"]["name"]
+    except (KeyError, TypeError):
+        label = ""
+    return label or data.get("name", "")
+
+
 def initialisesequence(datasend, objectxmpp, sessionid):
     strjidagent = str(objectxmpp.boundjid.bare)
     datasend["data"]["stepcurrent"] = 0  # step initial
     if not objectxmpp.session.isexist(sessionid):
-        logger.debug("creation session %s" % sessionid)
         objectxmpp.session.createsessiondatainfo(
             sessionid, datasession=datasend["data"], timevalid=180
         )
-        logger.debug("update object backtodeploy")
-    logger.debug("start call grafcet (initiation)")
+    logger.info(
+        "Deployment of package %s (%s) started, session %s",
+        package_label(datasend["data"]),
+        datasend["data"]["name"],
+        sessionid,
+    )
     objectxmpp.xmpplog(
         "Starting package execution : %s" % datasend["data"]["name"],
         type="deploy",
@@ -310,7 +339,6 @@ def initialisesequence(datasend, objectxmpp, sessionid):
         fromuser=datasend["data"]["advanced"]["login"],
     )
 
-    logger.debug("start call grafcet (initiation)")
     if (
         "data" in datasend
         and "descriptor" in datasend["data"]
@@ -344,13 +372,19 @@ def initialisesequence(datasend, objectxmpp, sessionid):
                         fromuser=str(datasend["data"]["advanced"]["login"]),
                     )
                 else:
-                    logger.warning("nanme missing for info launcher command of kiosk")
+                    logger.warning(
+                        "Kiosk launcher of package %s not linked to a name: package name empty, session %s",
+                        id_package,
+                        sessionid,
+                    )
             else:
-                logger.warning("id package missing for info launcher command of kiosk")
+                logger.warning(
+                    "Kiosk launcher of package %s not registered: package path empty, session %s",
+                    datasend["data"]["name"],
+                    sessionid,
+                )
         except BaseException:
-            logger.error("launcher command of kiosk")
-            logger.error("\n%s" % (traceback.format_exc()))
-    else:
-        logger.warning("launcher command missing for kiosk")
+            logger.exception(
+                "Failed to register the kiosk launcher of deployment %s", sessionid
+            )
     grafcetdeploy.grafcet(objectxmpp, datasend)
-    logger.debug("outing graphcet end initiation")

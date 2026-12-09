@@ -58,12 +58,10 @@ if sys.platform.startswith("win"):
     import win32security
     import win32serviceutil
 
-DEBUGPULSE = 25
 logger = logging.getLogger()
 
 
 def callXmppFunctionIq(functionname, *args, **kwargs):
-    logger.debug(f"**call function {functionname} {args} {kwargs}")
     return getattr(functionsynchroxmpp, functionname)(*args, **kwargs)
 
 
@@ -88,18 +86,15 @@ def dispach_iq_command(xmppobject, jsonin):
         "get_id_rsa",
     ]
     if data["action"] in listactioncommand:
-        logging.log(DEBUGPULSE, f'call function {data["action"]} ')
+        logger.debug("Calling IQ function %s", data["action"])
         result = callXmppFunctionIq(data["action"], xmppobject=xmppobject, data=data)
         if not isinstance(result, str):
             logging.getLogger().warning(
-                f'function {data["action"]} not return str json'
+                "IQ function %s did not return a JSON string", data["action"]
             )
         return result
     else:
-        logging.log(
-            DEBUGPULSE,
-            f'function {data["action"]} missing in list listactioncommand',
-        )
+        logger.warning("Unknown IQ function %s requested, ignored", data["action"])
         return ""
 
 
@@ -123,7 +118,6 @@ class functionsynchroxmpp:
 
     @staticmethod
     def test(xmppobject, data):
-        logger.debug("iq test")
         return json.dumps(data)
 
     @staticmethod
@@ -166,7 +160,13 @@ class functionsynchroxmpp:
             os.chmod(reversesshsh, 0o700)
             args = shlex.split(reversesshsh)
             result = subprocess.Popen(args)
-            logger.debug(f"Command reversessh {dd}")
+            logger.debug(
+                "Reverse SSH tunnel started to %s:%s, proxy port %s, remote port %s",
+                datareverse["ipARS"],
+                datareverse["port_ssh_ars"],
+                portproxy,
+                remoteport,
+            )
             # /usr/bin/ssh -t -t -R 36591:localhost:22 -o StrictHostKeyChecking=no -i /var/lib/pulse2/.ssh/id_rsa -l reversessh 212.83.136.107 -p 22
         elif sys.platform.startswith("win"):
             ################# win reverse #################
@@ -213,12 +213,14 @@ class functionsynchroxmpp:
             args = shlex.split(reversesshsh)
             result = subprocess.Popen(args)
         else:
-            logger.warning(f"os not supported in plugin{sys.platform}")
+            logger.warning(
+                "Reverse SSH tunnel not started: platform %s is not supported",
+                sys.platform,
+            )
         return json.dumps(data)
 
     @staticmethod
     def remotecommandshell(xmppobject, data):
-        logger.debug("iq remotecommandshell")
         result = shellcommandtimeout(
             encode_strconsole(data["data"]), timeout=data["timeout"]
         ).run()
@@ -228,11 +230,11 @@ class functionsynchroxmpp:
 
     @staticmethod
     def keypub(xmppobject, data):
-        logger.debug("iq keypub")
         # verify relayserver
         try:
             result = {"result": {"key": keypub()}, "error": False, "numerror": 0}
         except Exception:
+            logger.exception("Failed to read the SSH public key requested by IQ")
             result = {"result": {"key": ""}, "error": True, "numerror": 2}
         return json.dumps(result)
 
@@ -241,7 +243,10 @@ class functionsynchroxmpp:
         restartsshd()
         try:
             if "keyinstall" not in data["action"]:
-                logger.error("error format message : %s" % (json.dumps(data, indent=4)))
+                logger.error(
+                    "SSH key installation refused: unexpected action %s in the IQ",
+                    data["action"],
+                )
                 data["action"] = "resultkeyinstall"
                 data["ret"] = 20
                 data["data"]["msg_error"] = ["error format message"]
@@ -294,17 +299,16 @@ class functionsynchroxmpp:
             data["data"] = {"msg_action": msgaction}
             return json.dumps(data, indent=4)
         except Exception:
+            logger.exception("Failed to install the SSH keys requested by IQ")
             data["action"] = "resultkeyinstall"
             data["ret"] = 255
             msgaction.append(f"{traceback.format_exc()}")
             data["data"]["msg_error"] = msgaction
             resltatreturn = json.dumps(data, indent=4)
-            logger.error(f"iq install key {resltatreturn}")
             return resltatreturn
 
     @staticmethod
     def information(xmppobject, data):
-        logger.debug("iq information")
         result = {"result": {"informationresult": {}}, "error": False, "numerror": 0}
         for info_ask in data["data"]["listinformation"]:
             try:
@@ -408,13 +412,17 @@ class functionsynchroxmpp:
                     result["result"]["informationresult"][info_ask] = decode_strconsole(
                         winservices()
                     )
-            except Exception:
+            except Exception as e:
+                logger.warning(
+                    "Information %s requested by IQ could not be collected: %s",
+                    info_ask,
+                    e,
+                )
                 result["result"]["informationresult"][info_ask] = ""
         return json.dumps(result)
 
     @staticmethod
     def listremotefileedit(xmppobject, data):
-        logger.debug("iq listremotefileedit")
         listfileedit = [
             x for x in os.listdir(directoryconffile()) if x.endswith(".ini")
         ]
@@ -423,7 +431,6 @@ class functionsynchroxmpp:
 
     @staticmethod
     def remotexmppmonitoring(xmppobject, data):
-        logger.debug("iq remotexmppmonitoring")
         result = ""
         if data["data"] == "battery":
             result = decode_strconsole(sensors_battery())
@@ -480,13 +487,13 @@ class functionsynchroxmpp:
             else:
                 return ""
         except Exception as e:
-            logger.error(f"{str(e)}")
-            logger.error(f"{traceback.format_exc()}")
+            logger.exception(
+                "Monitoring function %s requested by IQ failed", data.get("subaction")
+            )
             return ""
 
     @staticmethod
     def remotefileeditaction(xmppobject, data):
-        logger.debug("iq remotefileeditaction")
         if "data" in data and "action" in data["data"]:
             if data["data"]["action"] == "loadfile":
                 if "file" in data["data"]:

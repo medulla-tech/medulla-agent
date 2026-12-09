@@ -194,7 +194,6 @@ def plugin_loadshowregistration(self, msg, data):
             logger.info("agenttype : %s" % data["agenttype"])
             if "moderelayserver" in data:
                 logger.info("mode relay server : %s" % data["moderelayserver"])
-            logger.info("baseurlguacamole : %s" % data["baseurlguacamole"])
             logger.info("xmppmask : %s" % data["xmppmask"])
             logger.info("subnetxmpp : %s" % data["subnetxmpp"])
             logger.info("xmppbroadcast : %s" % data["xmppbroadcast"])
@@ -235,4 +234,11 @@ def plugin_loadshowregistration(self, msg, data):
                 info = json.loads(base64.b64decode(data["completedatamachine"]))
                 data["information"] = info
                 del data["completedatamachine"]
-            logger.info("%s" % json.dumps(data, indent=4, sort_keys=True))
+            logger.info(
+                "%s"
+                % json.dumps(
+                    {k: v for k, v in data.items() if k != "baseurlguacamole"},
+                    indent=4,
+                    sort_keys=True,
+                )
+            )

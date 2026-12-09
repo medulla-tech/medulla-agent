@@ -26,7 +26,7 @@ import traceback
 from lib import utils
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.4", "NAME": "regenerateagent", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.5", "NAME": "regenerateagent", "TYPE": "all"}  # fmt: skip
 
 ARCHIVE_EXCLUSIONS = {
     ".stfolder",
@@ -46,7 +46,7 @@ ARCHIVE_EXCLUSIONS = {
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
     """Execute le role ARS ou machine selon le type de l'agent receveur."""
     if not isinstance(data, dict):
-        logger.error("[REGENERATEAGENT] Demande rejetee: payload invalide")
+        logger.error("Agent regeneration request rejected, invalid payload")
         return
     if objectxmpp.config.agenttype in ["machine"]:
         _machine_regenerate(objectxmpp, sessionid, data, message)
@@ -58,7 +58,7 @@ def _relay_regenerate(objectxmpp, sessionid, data, message):
     """Envoie l'archive commune aux machines du lot ARS."""
     jidmachines = data.get("jidmachines", [])
     if not isinstance(jidmachines, list) or not jidmachines:
-        logger.error("[REGENERATEAGENT-ARS] Demande rejetee: jidmachines absent")
+        logger.error("Agent regeneration request rejected, no target machine given")
         return
     try:
         archive = _get_archive_payload(objectxmpp)
@@ -71,13 +71,12 @@ def _relay_regenerate(objectxmpp, sessionid, data, message):
             )
             _send_finalize(objectxmpp, jidmachine, machine_sessionid)
         logger.info(
-            "[REGENERATEAGENT-ARS] Lot de %d machine(s) envoye depuis %s",
+            "Agent regeneration archive sent to %d machines, requested by %s",
             len(jidmachines),
             message["from"],
         )
     except Exception:
-        logger.error("[REGENERATEAGENT-ARS] Echec de preparation ou envoi archive")
-        logger.error(traceback.format_exc())
+        logger.exception("Agent regeneration archive could not be prepared or sent")
 
 
 def _get_archive_payload(objectxmpp):
@@ -146,24 +145,23 @@ def _machine_regenerate(objectxmpp, sessionid, data, message):
                 if not hasattr(objectxmpp, "regenerate_agent_finalize_sessions"):
                     objectxmpp.regenerate_agent_finalize_sessions = set()
                 objectxmpp.regenerate_agent_finalize_sessions.add(sessionid)
-                logger.info(
-                    "[REGENERATEAGENT] Finalisation differee: archive en cours d'installation"
+                logger.debug(
+                    "Agent regeneration finalization deferred, archive still being installed"
                 )
                 return
             objectxmpp.regenerate_agent_ready_sessions.discard(sessionid)
             _run_image_replicator(objectxmpp)
         else:
-            logger.error("[REGENERATEAGENT] Sous-action inconnue: %s", data.get("subaction"))
+            logger.error("Unknown agent regeneration subaction %s", data.get("subaction"))
     except Exception:
-        logger.error("[REGENERATEAGENT] Echec de regeneration")
-        logger.error(traceback.format_exc())
+        logger.exception("Agent regeneration failed")
 
 
 def _install_archive(objectxmpp, sessionid, data, message):
     """Valide, extrait et bascule atomiquement l'archive dans img_agent."""
     archive_content = base64.b64decode(data["content"], validate=True)
     if hashlib.md5(archive_content).hexdigest() != data.get("md5"):
-        logger.error("[REGENERATEAGENT] Archive rejetee: MD5 invalide")
+        logger.error("Agent regeneration archive rejected, invalid MD5")
         return
     temporary_directory = tempfile.mkdtemp(
         prefix="regenerate-agent-", dir=objectxmpp.pathagent
@@ -176,17 +174,17 @@ def _install_archive(objectxmpp, sessionid, data, message):
             _safe_extract(archive_file, temporary_directory)
         new_image = os.path.join(temporary_directory, "xmpp_baseremoteagent")
         if not os.path.isfile(os.path.join(new_image, "replicator.py")):
-            logger.error("[REGENERATEAGENT] Archive rejetee: replicator absent")
+            logger.error("Agent regeneration archive rejected, replicator missing")
             return
         _replace_image_atomically(objectxmpp.img_agent, new_image)
         if not hasattr(objectxmpp, "regenerate_agent_ready_sessions"):
             objectxmpp.regenerate_agent_ready_sessions = set()
         objectxmpp.regenerate_agent_ready_sessions.add(sessionid)
-        logger.info("[REGENERATEAGENT] Image remplacee depuis l'ARS %s", message["from"])
+        logger.info("Agent image replaced from relay %s", message["from"])
         if sessionid in getattr(objectxmpp, "regenerate_agent_finalize_sessions", set()):
             objectxmpp.regenerate_agent_finalize_sessions.discard(sessionid)
             objectxmpp.regenerate_agent_ready_sessions.discard(sessionid)
-            logger.info("[REGENERATEAGENT] Finalisation differee reprise apres installation")
+            logger.debug("Deferred agent regeneration finalization resumed after installation")
             _run_image_replicator(objectxmpp)
     finally:
         shutil.rmtree(temporary_directory, ignore_errors=True)
@@ -223,7 +221,7 @@ def _replace_image_atomically(current_image, new_image):
                 os.replace(previous_image, current_image)
             if attempt < 2:
                 logger.warning(
-                    "[REGENERATEAGENT] img_agent verrouille, nouvelle tentative %d/3",
+                    "Agent image folder locked, retry %d of 3",
                     attempt + 2,
                 )
                 time.sleep(1)
@@ -238,7 +236,7 @@ def _run_image_replicator(objectxmpp):
     """Execute le replicator de l'image regeneree apres ordre explicite ARS."""
     replicator = os.path.join(objectxmpp.img_agent, "replicator.py")
     if not os.path.isfile(replicator):
-        logger.error("[REGENERATEAGENT] Finalisation rejetee: replicator image absent")
+        logger.error("Agent regeneration finalization rejected, replicator missing from the image")
         return
     result = subprocess.run(
         [sys.executable, replicator, "--verbose"],
@@ -247,6 +245,31 @@ def _run_image_replicator(objectxmpp):
         text=True,
         check=False,
     )
-    for line in (result.stdout + result.stderr).splitlines():
-        logger.info("[REGENERATEAGENT] replicator: %s", line)
-    logger.info("[REGENERATEAGENT] replicator termine avec code %s", result.returncode)
+    output = [
+        line.strip()
+        for line in (result.stdout + result.stderr).splitlines()
+        if line.strip()
+    ]
+    # Code 1 means installed, unless the replicator ended on an unhandled exception
+    crashed = result.returncode == 1 and any(
+        "Traceback (most recent call last)" in line for line in output
+    )
+    if result.returncode in (0, 1, 5, 121) and not crashed:
+        for line in output:
+            logger.debug("Agent regeneration replicator output %s", line)
+        if result.returncode in (0, 1):
+            logger.info(
+                "Agent regeneration replicator finished with code %s",
+                result.returncode,
+            )
+        else:
+            logger.warning(
+                "Agent regeneration replicator finished with code %s",
+                result.returncode,
+            )
+    else:
+        logger.error(
+            "Agent regeneration replicator failed with code %s%s",
+            result.returncode,
+            "".join("\n    " + line for line in output[-20:]),
+        )

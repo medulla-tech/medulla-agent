@@ -181,7 +181,7 @@ class RegisterWindows:
             key_value = winreg.QueryValueEx(key, sub_key)
             return str(key_value[0])
         except Exception as e:
-            logging.getLogger().error(str(e))
+            logging.getLogger().debug("Registry value %s not read: %s", self, e)
             return ""
 
     def readkeyKeyPathVariable(self, strpath, strnamevariable):
@@ -196,5 +196,11 @@ class RegisterWindows:
             key_value = winreg.QueryValueEx(key, strnamevariable)
             return str(key_value[0])
         except Exception as e:
-            logging.getLogger().error(str(e))
+            logging.getLogger().debug(
+                "Registry value %s\\%s\\%s not read: %s",
+                self,
+                strpath,
+                strnamevariable,
+                e,
+            )
             return ""

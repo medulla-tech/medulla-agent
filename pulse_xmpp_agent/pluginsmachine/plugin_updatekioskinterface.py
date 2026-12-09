@@ -18,11 +18,11 @@ from lib.agentconffile import (
     medullaPath,
 )
 
-KIOSKINTERFACEVERSION = "2.1.6"
+KIOSKINTERFACEVERSION = "2.1.7"
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.16", "NAME": "updatekioskinterface", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.17", "NAME": "updatekioskinterface", "TYPE": "machine"}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -30,9 +30,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith(("win", "linux", "darwin")):
         return
-    logger.debug("PL-KIOSK ###################################################")
-    logger.debug("PL-KIOSK call %s from %s" % (plugin, message["from"]))
-    logger.debug("PL-KIOSK ###################################################")
     try:
         # Update if version is lower
         installed_version = kioskinterfaceversion()
@@ -41,7 +38,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         elif sys.platform.startswith(("linux", "darwin")):
             restart_outdated_kiosk(xmppobject)
     except Exception:
-        pass
+        logger.exception("Kiosk interface version check or update failed")
 
 
 def kioskinterfaceversion():
@@ -89,9 +86,9 @@ def updatekioskinterfaceversion(version):
 
         result = utils.simplecommand(cmd)
         if result["code"] == 0:
-            logger.info(
-                "PL-KIOSK we successfully updated Medulla kiosk interface to version %s"
-                % KIOSKINTERFACEVERSION
+            logger.debug(
+                "Kiosk interface version %s written to the Windows registry",
+                KIOSKINTERFACEVERSION,
             )
 
         if version == "0.1":
@@ -110,10 +107,7 @@ def updatekioskinterfaceversion(version):
 
 
 def updatekioskinterface(xmppobject, installed_version):
-    logger.info(
-        "PL-KIOSK Updating Medulla kiosk interface to version %s"
-        % KIOSKINTERFACEVERSION
-    )
+    logger.info("Updating kiosk interface to version %s", KIOSKINTERFACEVERSION)
     version_info = utils.PythonVersionInfo()
     if sys.platform.startswith("win"):
         windows_tempdir = os.path.join("c:\\", "Windows", "Temp")
@@ -121,12 +115,11 @@ def updatekioskinterface(xmppobject, installed_version):
 
         filename = "kiosk-interface-%s.tar.gz" % KIOSKINTERFACEVERSION
         dl_url = "%s/downloads/%s" % (xmppobject.config.update_server, filename)
-        logger.debug("PL-KIOSK Downloading %s" % dl_url)
+        logger.debug("Downloading kiosk interface from %s", dl_url)
         result, txtmsg = utils.downloadfile(
             dl_url, os.path.join(install_tempdir, filename)
         ).downloadurl()
         if result:
-            logger.debug("PL-KIOSK %s" % txtmsg)
             cmd = (
                 'C:\\Progra~1\\Python%s\\Scripts\\pip%s install --quiet --upgrade --no-index --find-links="%s" %s'
                 % (
@@ -137,12 +130,13 @@ def updatekioskinterface(xmppobject, installed_version):
                 )
             )
             os.chdir(install_tempdir)
-            logger.debug("PL-KIOSK Running %s" % cmd)
+            logger.debug("Installing kiosk interface with command %s", cmd)
             cmd_result = utils.simplecommand(cmd)
             if cmd_result["code"] == 0:
                 logger.info(
-                    "PL-KIOSK %s installed successfully to version %s"
-                    % (filename, KIOSKINTERFACEVERSION)
+                    "Kiosk interface version %s installed from %s",
+                    KIOSKINTERFACEVERSION,
+                    filename,
                 )
                 updatekioskinterfaceversion(installed_version)
                 # Kill the running kiosk so the new code loads (pip only upgrades
@@ -154,33 +148,33 @@ def updatekioskinterface(xmppobject, installed_version):
                     ) as pidfile:
                         kpid = int(pidfile.read().strip())
                     utils.simplecommand("taskkill /PID %s /F" % kpid)
-                    logger.info(
-                        "PL-KIOSK killed running kiosk (pid %s) so the new "
-                        "version is reloaded" % kpid
+                    logger.debug(
+                        "Running kiosk killed so the new version is loaded, PID %s",
+                        kpid,
                     )
                 except Exception:
                     pass
             else:
                 logger.error(
-                    "PL-KIOSK Error installing %s: %s"
-                    % (filename, cmd_result["result"])
+                    "Kiosk interface installation from %s failed: %s",
+                    filename,
+                    cmd_result["result"],
                 )
 
         else:
             # Download error
-            logger.error("PL-KIOSK %s" % txtmsg)
+            logger.error("Kiosk interface download failed: %s", txtmsg)
     elif sys.platform.startswith(("linux", "darwin")):
         # Same flow as Windows, but using the Medulla venv's pip (sys.executable).
         install_tempdir = tempfile.mkdtemp()
 
         filename = "kiosk-interface-%s.tar.gz" % KIOSKINTERFACEVERSION
         dl_url = "%s/downloads/%s" % (xmppobject.config.update_server, filename)
-        logger.debug("PL-KIOSK Downloading %s" % dl_url)
+        logger.debug("Downloading kiosk interface from %s", dl_url)
         result, txtmsg = utils.downloadfile(
             dl_url, os.path.join(install_tempdir, filename)
         ).downloadurl()
         if result:
-            logger.debug("PL-KIOSK %s" % txtmsg)
             # macOS ships a recent pip that always builds in an isolated
             # environment and fetches setuptools for it, which cannot work
             # offline (--no-index). Build with the setuptools of the venv.
@@ -192,12 +186,13 @@ def updatekioskinterface(xmppobject, installed_version):
                 % (sys.executable, build_options, install_tempdir, filename)
             )
             os.chdir(install_tempdir)
-            logger.debug("PL-KIOSK Running %s" % cmd)
+            logger.debug("Installing kiosk interface with command %s", cmd)
             cmd_result = utils.simplecommand(cmd)
             if cmd_result["code"] == 0:
                 logger.info(
-                    "PL-KIOSK %s installed successfully to version %s"
-                    % (filename, KIOSKINTERFACEVERSION)
+                    "Kiosk interface version %s installed from %s",
+                    KIOSKINTERFACEVERSION,
+                    filename,
                 )
                 if sys.platform.startswith("darwin"):
                     refresh_macos_kiosk_bundle(os.path.join(install_tempdir, filename))
@@ -207,12 +202,13 @@ def updatekioskinterface(xmppobject, installed_version):
                 stop_kiosk(kiosk_pid(xmppobject))
             else:
                 logger.error(
-                    "PL-KIOSK Error installing %s: %s"
-                    % (filename, cmd_result["result"])
+                    "Kiosk interface installation from %s failed: %s",
+                    filename,
+                    cmd_result["result"],
                 )
         else:
             # Download error
-            logger.error("PL-KIOSK %s" % txtmsg)
+            logger.error("Kiosk interface download failed: %s", txtmsg)
 
 
 MACOS_KIOSK_BUNDLE = "/Applications/Medulla Kiosk.app"
@@ -229,7 +225,9 @@ def refresh_macos_kiosk_bundle(tarball):
     bundle is signed again afterwards.
     """
     if not os.path.isdir(MACOS_KIOSK_BUNDLE):
-        logger.debug("PL-KIOSK %s is not installed. Nothing to refresh" % MACOS_KIOSK_BUNDLE)
+        logger.debug(
+            "Kiosk bundle %s is not installed, nothing to refresh", MACOS_KIOSK_BUNDLE
+        )
         return
     launcher = os.path.join(MACOS_KIOSK_BUNDLE, "Contents", "MacOS", "medulla-kiosk")
     try:
@@ -243,7 +241,7 @@ def refresh_macos_kiosk_bundle(tarball):
                 None,
             )
             if member is None:
-                logger.warning("PL-KIOSK No macOS launcher found in %s" % tarball)
+                logger.warning("No macOS kiosk launcher found in %s", tarball)
                 return
             with archive.extractfile(member) as source, open(launcher, "wb") as target:
                 shutil.copyfileobj(source, target)
@@ -252,13 +250,17 @@ def refresh_macos_kiosk_bundle(tarball):
             'codesign --force --deep -s - "%s"' % MACOS_KIOSK_BUNDLE
         )
         if result["code"] == 0:
-            logger.info("PL-KIOSK %s launcher updated and signed" % MACOS_KIOSK_BUNDLE)
+            logger.debug(
+                "Kiosk bundle %s launcher updated and signed", MACOS_KIOSK_BUNDLE
+            )
         else:
             logger.error(
-                "PL-KIOSK Error signing %s: %s" % (MACOS_KIOSK_BUNDLE, result["result"])
+                "Signing of kiosk bundle %s failed: %s",
+                MACOS_KIOSK_BUNDLE,
+                result["result"],
             )
-    except Exception as e:
-        logger.error("PL-KIOSK Error refreshing %s: %s" % (MACOS_KIOSK_BUNDLE, e))
+    except Exception:
+        logger.exception("Refresh of kiosk bundle %s failed", MACOS_KIOSK_BUNDLE)
 
 
 def kiosk_pid(xmppobject):
@@ -280,13 +282,13 @@ def kiosk_pid(xmppobject):
             ):
                 return connection.pid
     except Exception as e:
-        logger.debug("PL-KIOSK Cannot list the listening processes: %s" % e)
+        logger.debug("Cannot list the listening processes to find the kiosk: %s", e)
     try:
         result = utils.simplecommand("lsof -nP -iTCP:%s -sTCP:LISTEN -t" % port)
         if result["code"] == 0 and result["result"]:
             return int(result["result"][0].strip())
     except Exception as e:
-        logger.debug("PL-KIOSK Cannot find the kiosk with lsof: %s" % e)
+        logger.debug("Cannot find the kiosk with lsof: %s", e)
     try:
         with open("/tmp/kiosk.pid") as pidfile:
             kpid = int(pidfile.read().strip())
@@ -307,21 +309,20 @@ def stop_kiosk(kpid):
     it a few seconds, then force it.
     """
     if not kpid:
-        logger.debug("PL-KIOSK No running kiosk to stop")
         return
     try:
         os.kill(kpid, signal.SIGTERM)
         for _ in range(10):
             time.sleep(0.5)
             if not psutil.pid_exists(kpid):
-                logger.info("PL-KIOSK kiosk (pid %s) stopped" % kpid)
+                logger.debug("Kiosk stopped, PID %s", kpid)
                 return
         os.kill(kpid, signal.SIGKILL)
-        logger.info("PL-KIOSK kiosk (pid %s) did not stop on SIGTERM, killed" % kpid)
+        logger.warning("Kiosk did not stop on SIGTERM, killed, PID %s", kpid)
     except ProcessLookupError:
         pass
-    except Exception as e:
-        logger.error("PL-KIOSK Error stopping the kiosk (pid %s): %s" % (kpid, e))
+    except Exception:
+        logger.exception("Stopping the kiosk failed, PID %s", kpid)
 
 
 def restart_outdated_kiosk(xmppobject):
@@ -345,10 +346,11 @@ def restart_outdated_kiosk(xmppobject):
         installed_at = max(os.path.getmtime(path) for path in metadata)
         kpid = kiosk_pid(xmppobject)
         if kpid and psutil.Process(kpid).create_time() < installed_at:
-            logger.info(
-                "PL-KIOSK kiosk (pid %s) was started before the installed version. "
-                "Stopping it so that the installed version is started" % kpid
+            logger.debug(
+                "Kiosk was started before the installed version, "
+                "stopping it so that the installed version is started, PID %s",
+                kpid,
             )
             stop_kiosk(kpid)
-    except Exception as e:
-        logger.error("PL-KIOSK Error checking the running kiosk: %s" % e)
+    except Exception:
+        logger.exception("Check of the running kiosk failed")

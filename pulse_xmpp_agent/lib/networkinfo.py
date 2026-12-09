@@ -277,8 +277,10 @@ class networkagentinfo:
                             dhcp_ip = ipaddress.ip_address(ipdhcp)
                             obj1[str(ip)] = str(dhcp_ip)
                         except ValueError:
-                            logging.getLogger().error(
-                                f"The IP {ip} is not a valid IP adress"
+                            logging.getLogger().warning(
+                                "DHCP lease ignored: invalid address %s or DHCP server %s",
+                                ipadress,
+                                ipdhcp,
                             )
                             # The IP is not valid, we do not want to do anything
                             pass
@@ -343,7 +345,7 @@ class networkagentinfo:
                             return mac_address
 
         except Exception:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception("Failed to find the MAC address of the interface holding %s", ip)
             return None
 
     def MacAddressToIp(self, ip):
@@ -363,7 +365,8 @@ class networkagentinfo:
         if mac is not None:
             return mac
         logger.warning(
-            "Network issues detected\nnetifaces could not find the MAC address of an interface with a valid IPv4 address.\nNetwork connectivity issues can impact MAC address resolution.\nPlease check your network configuration."
+            "No network interface with a MAC address holds %s, check the network configuration",
+            ip,
         )
         # Si la première fonction échoue et que le système est Linux, utilisez la fonction get_mac_address
         current_os = platform.system().lower()
@@ -671,8 +674,10 @@ class networkagentinfo:
                         if isp_match:
                             interface_info["isp"] = isp_match.group(1)
                 except Exception as e:
-                    print(
-                        f"Erreur lors de la collecte d'informations pour {interface}: {str(e)}"
+                    logger.warning(
+                        "Failed to collect information on network interface %s: %s",
+                        interface,
+                        e,
                     )
                 network_info.append(interface_info)
         return network_info
@@ -713,7 +718,9 @@ def powershellfqdnwindowscommand():
         outou.reverse()
         return "@@".join(outou)
     except subprocess.CalledProcessError as e:
-        logger.error(f"subproces powershellfqdnwindowscommand.output = {e.output}")
+        logger.error(
+            "Failed to read the Active Directory OU of the computer: %s", e.output
+        )
     return ""
 
 
@@ -735,7 +742,7 @@ def powershellfqdnwindowscommandbyuser(user):
         return "@@".join(outou)
     except subprocess.CalledProcessError as e:
         logger.error(
-            f"subproces powershellfqdnwindowscommandbyuser.output = {e.output}"
+            "Failed to read the Active Directory OU of user %s: %s", user, e.output
         )
     return ""
 
@@ -796,7 +803,11 @@ def powershellfinduseradgroups(user, mode="strict"):
 
         # Fallback sécurité
         else:
-            logger.warning(f"Mode inconnu '{mode}', fallback en strict")
+            logger.warning(
+                "Unknown mode %s to filter the Active Directory groups of user %s, strict mode used",
+                mode,
+                user,
+            )
             pattern = r"[A-Za-z0-9_\- ]+"
         # -----------------------------------------
 
@@ -818,17 +829,17 @@ def powershellfinduseradgroups(user, mode="strict"):
                 outcn.reverse()
                 result.append("@@".join(outcn))
 
-        logger.debug(f"AD Groups for user '{user}' ({mode}): {result}")
+        logger.debug(
+            "Active Directory groups of user %s (%s mode): %s", user, mode, result
+        )
         return result
 
     except subprocess.CalledProcessError as e:
         logger.error(
-            f"[powershellfinduseradgroups] Erreur subprocess pour '{user}': {e.output}"
+            "Failed to read the Active Directory groups of user %s: %s", user, e.output
         )
     except Exception as e:
-        logger.exception(
-            f"[powershellfinduseradgroups] Erreur inattendue pour '{user}': {e}"
-        )
+        logger.exception("Failed to read the Active Directory groups of user %s", user)
 
     return []
 
@@ -859,8 +870,10 @@ def powershellgetlastuser():
                                 namelist.append(" ".join(final))
                 return ",".join(namelist)
         except IndexError:
-            logger.warning("detection last name")
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.warning(
+                "Failed to parse the last logged-in user, system used instead",
+                exc_info=True,
+            )
             return "system"
     return "system"
 
@@ -883,9 +896,15 @@ def isMachineInDomain():
         output = result.stdout.strip().lower()
         return output == "true"
     except subprocess.CalledProcessError as e:
-        logger.error(f"Error in isMachineInDomain: {e.stderr}")
+        logger.error(
+            "Failed to check whether the computer is in an Active Directory domain: %s",
+            e.stderr,
+        )
     except Exception as e:
-        logger.error(f"Unexpected error in isMachineInDomain: {e}")
+        logger.error(
+            "Failed to check whether the computer is in an Active Directory domain: %s",
+            e,
+        )
     return False
 
 def organizationbymachine():

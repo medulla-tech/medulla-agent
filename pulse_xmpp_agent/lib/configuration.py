@@ -2,6 +2,7 @@
 # -*- coding: utf-8; -*-
 # SPDX-FileCopyrightText: 2016-2023 Siveo <support@siveo.net>
 # SPDX-License-Identifier: GPL-3.0-or-later
+import ast
 import sys
 
 import configparser
@@ -60,8 +61,7 @@ def changeconfigurationsubtitute(conffile, confsubtitute):
     for t in confsubtitute["conflist"]:
         uniq_list = uniq(confsubtitute[t])
         Config.set("substitute", t, ",".join(uniq_list))
-        logger.info(f"application substitut {uniq_list[0]} for {t}")
-    logger.debug("writing parameters of the substitutes")
+        logger.debug("Substitute %s set for %s in %s", uniq_list[0], t, conffile)
     with open(conffile, "w") as configfile:
         Config.write(configfile)
 
@@ -82,10 +82,8 @@ def changeconnection(conffile, port, ipserver, jidrelayserver, baseurlguacamole)
     domain = jid.JID(jidrelayserver).domain
     if not Config.has_option("configuration_server", "confdomain"):
         logger.warning(
-            "The confdomain parameter is missing in the configuration_server section."
-        )
-        logger.warning(
-            'We will force the configuration by using "pulse" for confdomain.'
+            "Parameter confdomain is missing in section configuration_server of %s",
+            conffile,
         )
 
     # Config.set("configuration_server", "confdomain", "pulse")
@@ -125,11 +123,13 @@ def update_domain_config(conffile):
                 with open(conffile, 'w') as configfile:
                     config.write(configfile)
             else:
-                logger.warning("La liste alternativeconfdomain est vide.")
+                logger.warning(
+                    "Parameter alternativeconfdomain of %s holds no domain", conffile
+                )
         else:
-            logger.warning("Le paramètre alternativeconfdomain est vide.")
+            logger.warning("Parameter alternativeconfdomain of %s is empty", conffile)
     else:
-        logger.warning("Le paramètre alternativeconfdomain n'existe pas dans la configuration.")
+        logger.warning("Parameter alternativeconfdomain is missing in %s", conffile)
 
 
 def alternativeclusterconnection(conffile, data):
@@ -149,7 +149,9 @@ def alternativeclusterconnection(conffile, data):
             ("192.168.1.2", 8080, "alternative_server1@domain.com", "http://guac.com")
         ])
     """
-    logger.debug(f"We write the file {conffile} to handle alternative connections")
+    logger.debug(
+        "Writing %s alternative relay servers to %s", len(data), conffile
+    )
     with open(conffile, "w") as configfile:
         if len(data) != 0:
             listalternative = [str(x[2]) for x in data]
@@ -185,7 +187,7 @@ def nextalternativeclusterconnectioninformation(conffile):
         nextalternativeclusterconnectioninformation("config.ini")
     """
     if not os.path.isfile(conffile):
-        logger.error(f"file alternatif conf missing {conffile}")
+        logger.error("Alternative relay server file %s is missing", conffile)
         return {}
 
     Config = configparser.ConfigParser()
@@ -199,7 +201,12 @@ def nextalternativeclusterconnectioninformation(conffile):
     ]
 
     if len(alternatif_conf["listars"]) != alternatif_conf["nbserver"]:
-        logger.error(f"format alternatif file {conffile} : count list ars != nbserver")
+        logger.error(
+            "Alternative relay server file %s is invalid: listars holds %s servers, nbserver says %s",
+            conffile,
+            len(alternatif_conf["listars"]),
+            alternatif_conf["nbserver"],
+        )
         return {}
 
     if alternatif_conf["nextserver"] > alternatif_conf["nbserver"]:
@@ -208,7 +215,11 @@ def nextalternativeclusterconnectioninformation(conffile):
     # charge les informations server
     for ars in alternatif_conf["listars"]:
         if not Config.has_section(ars):
-            logger.error(f"format alternatif file {conffile} : section {ars} missing")
+            logger.error(
+                "Alternative relay server file %s is invalid: section %s is missing",
+                conffile,
+                ars,
+            )
             return {}
 
     for ars in alternatif_conf["listars"]:
@@ -218,7 +229,9 @@ def nextalternativeclusterconnectioninformation(conffile):
             and Config.has_option(ars, "guacamole_baseurl")
         ):
             logger.error(
-                f"format alternatif file {conffile} : section {ars} farmat error"
+                "Alternative relay server file %s is invalid: section %s lacks port, server or guacamole_baseurl",
+                conffile,
+                ars,
             )
             return {}
         else:
@@ -263,8 +276,9 @@ def nextalternativeclusterconnection(conffile):
     nextserver = nextserver + 1
     if nextserver > nbserver:
         nextserver = 1
-    # FIXME: Set a better text
-    logger.debug(f"next index alternatif server {nextserver}")
+    logger.debug(
+        "Alternative relay server %s selected, next index is %s", serverjid, nextserver
+    )
     Config.set("alternativelist", "nextserver", str(nextserver))
 
     # Writing our configuration file to 'example.cfg'
@@ -453,7 +467,7 @@ class confParameter:
         Config = configparser.ConfigParser()
         namefileconfig = conffilename(typeconf)
         if not os.path.isfile(namefileconfig):
-            logger.error("The configuration file %s is missing" % namefileconfig)
+            logger.error("Configuration file %s is missing", namefileconfig)
 
         Config.read(namefileconfig)
         if os.path.exists(namefileconfig + ".local"):
@@ -581,11 +595,8 @@ class confParameter:
                     )
                 except Exception as e:
                     logger.warning(
-                        "parameter [global]  time_before_reinscription :(%s)" % str(e)
-                    )
-                    logger.warning(
-                        "parameter [global]  time_before_reinscription"
-                        " : parameter set to 900"
+                        "Invalid time_before_reinscription in section global of the configuration (%s), set to 900",
+                        e,
                     )
                     self.time_before_reinscription = 900
 
@@ -603,20 +614,13 @@ class confParameter:
                     )
                 except Exception as e:
                     logger.warning(
-                        "parameter [global]  concurrentdeployments :(%s)" % str(e)
-                    )
-                    logger.warning(
-                        "parameter [global]  concurrentdeployments"
-                        " : parameter set to 10"
+                        "Invalid concurrentdeployments in section global of the configuration (%s), set to 10",
+                        e,
                     )
 
             if self.concurrentdeployments < 1:
                 logger.warning(
-                    "parameter [global]  concurrentdeployments "
-                    " : parameter must be greater than or equal to 1"
-                )
-                logger.warning(
-                    "parameter [global]  concurrentdeployments " ": parameter set to 10"
+                    "Value of concurrentdeployments in section global of the configuration must be at least 1, set to 10"
                 )
                 self.concurrentdeployments = 10
 
@@ -686,8 +690,11 @@ class confParameter:
                     liststuple = self.loadparametersplugins(namefile)
                     for keyparameter, valueparameter in liststuple:
                         setattr(self, keyparameter, valueparameter)
-                else:
-                    logger.warning("The configuration file: %s is missing" % namefile)
+                elif self.pluginrunshere(z):
+                    logger.warning(
+                        "Plugin configuration file %s is missing",
+                        namefile,
+                    )
         try:
             self.agentcommand = Config.get("global", "relayserver_agent")
         except BaseException:
@@ -714,7 +721,9 @@ class confParameter:
             ressource = utils.name_jid()
         except BaseException:
             ressource = "missingmac"
-            logger.warning("list mac missing")
+            logger.warning(
+                "No MAC address found while reading the configuration, XMPP resource set to missingmac"
+            )
         # Chatroom
         # Deployment chatroom
         self.NickName = "%s.%s" % (platform.node().split(".")[0], jidsufixe)
@@ -813,9 +822,6 @@ class confParameter:
                         self.timealternatif[1] = 30
             except Exception:
                 self.timealternatif = [2, 30]
-            logger.debug(
-                '[Global] Parameter "alternativetimedelta" is %s' % self.timealternatif
-            )
 
         try:
             self.levellog = self._levellogdata(Config.get("global", "log_level"))
@@ -1033,6 +1039,31 @@ class confParameter:
         self.information["processor"] = self.ProcessorIdentifier
         self.Architecture = platform.architecture()
         self.information["archi"] = self.Architecture
+    def pluginrunshere(self, name):
+        """
+        True when the plugin is installed and its descriptor does not exclude this
+        system ("OS" key): only then is its missing configuration file a problem.
+        The plugin list of the configuration is the same on every system.
+        """
+        pluginfile = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+            "pluginsrelay" if self.agenttype == "relayserver" else "pluginsmachine",
+            "plugin_%s.py" % name,
+        )
+        if not os.path.isfile(pluginfile):
+            return False
+        try:
+            with open(pluginfile, encoding="utf-8") as source:
+                for line in source:
+                    if "VERSION" in line and "NAME" in line and "=" in line:
+                        systems = ast.literal_eval(
+                            line.split("=", 1)[1].split("#")[0].strip()
+                        ).get("OS")
+                        return not systems or sys.platform.startswith(tuple(systems))
+        except (OSError, ValueError, SyntaxError, AttributeError):
+            pass
+        return True
+
     def loadparametersplugins(self, namefile):
         Config = configparser.ConfigParser()
         Config.read(namefile)

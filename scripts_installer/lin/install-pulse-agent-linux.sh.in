@@ -172,7 +172,6 @@ download_agent_files() {
     wget ${BASE_URL}/config/manage_scheduler_machine.ini
     wget ${BASE_URL}/config/start_machine.ini
     wget ${BASE_URL}/config/startupdate.ini
-    wget ${BASE_URL}/config/updatebackupclient.ini
     wget ${BASE_URL}/config/am___server_tcpip.ini
 }   
 
@@ -226,15 +225,11 @@ setup_agent() {
     chmod 600 ${CONFIG_DIR}/agentconf.*
     chmod 600 ${CONFIG_DIR}/cluster.ini
 
-    echo "Configuring inventory agent..."
-    case "$DISTRO" in
-        debian|ubuntu|zorin|linuxmint)
-            crudini --del /etc/pulse-xmpp-agent/inventory.ini parameters agent
-            ;;
-        almalinux)
-            crudini --set /etc/pulse-xmpp-agent/inventory.ini parameters agent glpiagent
-            ;;
-    esac
+    # The other plugins of the template only exist on Windows
+    echo "Configuring agent plugins..."
+    for conffile in agentconf.ini agentconf.ini.tpl; do
+        crudini --set ${CONFIG_DIR}/${conffile} plugin pluginlist "inventory, manage_scheduler_machine"
+    done
 }
 
 install_rdp_server() {

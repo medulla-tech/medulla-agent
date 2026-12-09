@@ -48,7 +48,7 @@ if sys.platform == "win32":
 # without this iqsendpulse can't work.
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.3", "NAME": "load_agent_machine", "VERSIONAGENT": "2.0.0", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.4", "NAME": "load_agent_machine", "VERSIONAGENT": "2.0.0", "TYPE": "all"}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -60,46 +60,35 @@ def action(xmppobject, action, sessionid, data, msg, dataerreur):
            pugin TCP_IP command in/out
     """
     try:
-        logger.debug("###################################################")
-        logger.debug(f'call {plugin} from {msg["from"]}')
-        logger.debug("###################################################")
         strjidagent = str(xmppobject.boundjid.bare)
 
-        logger.debug("========================================================")
-        logger.debug(f'call {plugin} from {msg["from"]}')
-        logger.debug("=======================================================")
         compteurcallplugin = getattr(xmppobject, f"num_call{action}")
         if compteurcallplugin == 0:
-            logger.debug("===================== master_agent =====================")
-            logger.debug("========================================================")
             read_conf_load_agent_machine(xmppobject)
-            logger.debug("========================================================")
     except Exception as e:
-        logger.error(f"Plugin load_agent_machine, we encountered the error {str(e)}")
-        logger.error(f"We obtained the backtrace {traceback.format_exc()}")
+        logger.exception("Start of the local command server failed")
 
 
 def read_conf_load_agent_machine(xmppobject):
-    logger.debug("Initializing plugin :% s " % plugin["NAME"])
     conf_filename = plugin["NAME"] + ".ini"
 
     try:
         pathfileconf = os.path.join(xmppobject.config.nameplugindir, conf_filename)
         if not os.path.isfile(pathfileconf):
             logger.debug(
-                "Plugin %s\nConfiguration file :"
-                "\n\t%s missing" % (plugin["NAME"], pathfileconf)
+                "Configuration file %s of the local command server is missing, using defaults",
+                pathfileconf,
             )
-        else:
-            logger.info(f"Read Configuration in File {pathfileconf}")
         Config = configparser.ConfigParser()
         Config.read(pathfileconf)
         if os.path.exists(f"{pathfileconf}.local"):
             Config.read(f"{pathfileconf}.local")
     except Exception as e:
-        logger.error(f"We obtained the backtrace {traceback.format_exc()}")
+        logger.exception(
+            "Configuration file %s of the local command server cannot be read",
+            conf_filename,
+        )
 
-    logger.debug("Install fonction code specialiser agent machine")
     xmppobject.list_function_agent_name = ["get_list_function_dyn_agent_machine"]
     xmppobject.get_list_function_dyn_agent_machine = types.MethodType(
         get_list_function_dyn_agent_machine, xmppobject
@@ -113,20 +102,15 @@ def read_conf_load_agent_machine(xmppobject):
     ### Create TCP/IP Server
     module = f"{xmppobject.modulepath}/plugin___server_tcpip.py"
 
-    logger.debug("module :% s " % module)
     try:
         utils.call_plugin(module, xmppobject, "__server_tcpip")
     except:
-        logger.error(
-            "We hit a backtrace in the read_conf_load_agent_machine function \n: %s"
-            % (traceback.format_exc())
+        logger.exception(
+            "Local command server cannot be started from %s", module
         )
 
 
 def get_list_function_dyn_agent_machine(xmppobject):
-    logger.debug(
-        f"return list function install from this plugin : {xmppobject.list_function_agent_name}"
-    )
     return xmppobject.list_function_agent_name
 
 
@@ -189,7 +173,6 @@ def handle_client_connection(self, msg):
     substitute_recv = ""
 
     try:
-        logger.info(f"Received {msg}")
         datasend = {
             "action": "resultkiosk",
             "sessionid": utils.getRandomName(6, "kioskGrub"),
@@ -203,13 +186,11 @@ def handle_client_connection(self, msg):
         try:
             _result = json.loads(_minifyjsonstringrecv(msg))
             result = _runjson(_result)
-            logger.info("__Event network or kiosk %s" % json.dumps(result, indent=4))
         except ValueError as e:
-            logger.error(f"Message socket is not json correct : {str(e)}")
+            logger.warning("Invalid JSON message from the kiosk ignored: %s", e)
             return False, ""
         try:
             if "interface" in result:
-                logger.debug("RECV NETWORK INTERFACE")
 
                 BOOLFILECOMPLETREGISTRATION = os.path.join(
                     os.path.dirname(os.path.realpath(__file__)),
@@ -224,14 +205,17 @@ def handle_client_connection(self, msg):
                 if self.config.alwaysnetreconf:
                     # politique reconfiguration sur chaque changement de
                     # network.
-                    logger.warning(
-                        "No network interface can replace the previous one. Agent reconfiguration needed to resume the service."
+                    logger.info(
+                        "Network interface change detected, reconfiguring agent (alwaysnetreconf enabled)"
                     )
                     self.networkMonitor()
                     return True, {}
 
                 if self.is_connected():
                     # toujours connected.
+                    logger.debug(
+                        "Network interface change detected, agent still connected, registration refreshed"
+                    )
                     self.md5reseau = ()
                     self.update_plugin()
                     return True, ""
@@ -242,19 +226,12 @@ def handle_client_connection(self, msg):
                         self.config.Server, self.config.Port
                     )
                 if self.config.ipxmpp in result["removedinterface"]:
-                    logger.info(
-                        f"The IP address used to contact the XMPP Server is: {self.config.ipxmpp}"
-                    )
-                    logger.info(
-                        "__DETECT SUPP INTERFACE USED FOR CONNECTION AGENT MACHINE TO EJABBERD__"
-                    )
-                    logmsg = (
-                        "The new network interface can replace the previous one. "
-                        "The service will resume after restarting the agent"
-                    )
                     if utils.is_connectedServer(self.ipconnection, self.config.Port):
                         # We only do a restart
-                        logger.warning(logmsg)
+                        logger.info(
+                            "Network interface %s used for XMPP removed, server still reachable, restarting agent",
+                            self.config.ipxmpp,
+                        )
                         self.md5reseau = utils.refreshfingerprint()
                         self.restartBot()
                     else:
@@ -266,40 +243,51 @@ def handle_client_connection(self, msg):
                             self.config.Port,
                         ):
                             # We only do a restart
-                            logger.warning(logmsg)
+                            logger.info(
+                                "Network interface %s used for XMPP removed, server reachable again, restarting agent",
+                                self.config.ipxmpp,
+                            )
                             self.md5reseau = utils.refreshfingerprint()
                             self.restartBot()
                         else:
                             logger.warning(
-                                "No network interface can replace the previous one. "
-                                "Agent reconfiguration needed to resume the service."
+                                "Network interface %s used for XMPP removed, server unreachable, reconfiguring agent",
+                                self.config.ipxmpp,
                             )
                             self.networkMonitor()
                 elif len(result["interface"]) < 2:
                     # il y a seulement l'interface 127.0.0.1
                     # dans ce cas on refait la total.
                     logger.warning(
-                        "The new uniq network interface. "
-                        "Agent reconfiguration needed to resume the service."
+                        "Only one network interface left after change, reconfiguring agent"
                     )
                     self.networkMonitor()
                 else:
-                    logger.warning(
-                        "The new network interface is directly usable. Nothing to do"
+                    logger.debug(
+                        "Network interface change does not affect the XMPP connection, registration refreshed"
                     )
                     self.md5reseau = utils.refreshfingerprint()
                     self.update_plugin()
                 return True, ""
         except Exception as e:
-            logger.error(f"{str(e)}")
+            logger.exception("Handling of network interface change failed")
             return False, ""
         # Manage message from tcp connection
-        logger.debug("RECV FROM TCP/IP CLIENT")
         if "uuid" in result:
             datasend["data"]["uuid"] = result["uuid"]
         if "utcdatetime" in result:
             datasend["data"]["utcdatetime"] = result["utcdatetime"]
         if "action" in result:
+            if result["action"] not in ("presence", "kioskLog"):
+                logger.debug(
+                    "%s message received, action %s",
+                    (
+                        "Kiosk"
+                        if str(result["action"]).startswith("kiosk")
+                        else "Local command"
+                    ),
+                    result["action"],
+                )
             if result["action"] == "kioskinterface":
                 # start kiosk ask initialization
                 datasend["data"]["subaction"] = result["subaction"]
@@ -323,7 +311,11 @@ def handle_client_connection(self, msg):
             elif result["action"] == "kioskinterfaceUpdate":
                 datasend["data"]["subaction"] = "update"
             elif result["action"] == "kioskLog":
-                if "message" in result and result["message"] != "":
+                # The kiosk acknowledges every message it receives, pongs included: nothing to keep.
+                if "message" in result and result["message"] not in (
+                    "",
+                    "Received message from AM",
+                ):
                     self.xmpplog(
                         result["message"],
                         type="noset",
@@ -339,9 +331,11 @@ def handle_client_connection(self, msg):
                     )
                     if "type" in result:
                         if result["type"] == "info":
-                            logger.info(result["message"])
+                            logger.debug("Kiosk reports %s", result["message"])
                         elif result["type"] == "warning":
-                            logger.warning(result["message"])
+                            logger.warning("Kiosk reports %s", result["message"])
+                        elif result["type"] == "error":
+                            logger.error("Kiosk reports %s", result["message"])
             elif result["action"] == "notifysyncthing":
                 datasend["sessionid"] = utils.getRandomName(6, "notifysyncthing")
                 datasend["action"] = "notifysyncthing"
@@ -359,10 +353,8 @@ def handle_client_connection(self, msg):
                 # direct action getparameter
                 return getparameter_str(self, result)
             elif result["action"] == "get_debug_level":
-                logger.warning("action get_debug_level")
                 return get_debug_level_str(self, result)
             elif result["action"] == "set_debug_level":
-                logger.warning("action set_debug_level")
                 return set_debug_level_str(self, result)
             elif result["action"] == "help":
                 # direct action help
@@ -372,10 +364,8 @@ def handle_client_connection(self, msg):
                     # Send pong message
                     self.kiosk_presence = "True"
                     self.send_pong_to_kiosk()
-                    logging.getLogger().info("Sendback pong message to kiosk")
                 elif result["type"] == "pong":
                     # Set the kiosk_presence variable to True
-                    logging.getLogger().info("Receive pong message from kiosk")
                     self.kiosk_presence = "True"
                 else:
                     # Ignore the others messages
@@ -385,23 +375,20 @@ def handle_client_connection(self, msg):
             else:
                 # bad action
                 logger.warning(
-                    f'this action is not taken into account : {result["action"]}'
+                    "Unknown local command %s ignored", result["action"]
                 )
                 return False, ""
             if substitute_recv:
                 # pour le monitoring l agent est  le substitut monitoring
-                logger.warning(f"send to {substitute_recv} ")
                 self.send_message(
                     mbody=json.dumps(datasend), mto=substitute_recv, mtype="chat"
                 )
             else:
                 # Call plugin on master
-                logger.debug("send to master")
                 self.send_message_to_master(datasend)
             return True, ""
     except Exception as e:
-        logger.error(f"message to kiosk server : {str(e)}")
-        logger.error("\n%s" % (traceback.format_exc()))
+        logger.exception("Handling of the message received from the kiosk failed")
         return False, ""
 
 
@@ -496,7 +483,7 @@ def iqsendpulse_str(xmppobject, result):
         return False, resultat
     except Exception as e:
         msgr = "error verify format command %s\n%s" % (msg, traceback.format_exc())
-        logger.warning(msgr)
+        logger.warning("Local command iqsendpulse failed: %s", e)
         return False, msgr
 
 
@@ -510,7 +497,7 @@ def unzip_str(xmppobject, result):
         return False, msg
     except Exception as e:
         msgr = "error verify format command %s\n%s" % (msg, traceback.format_exc())
-        logger.warning(msgr)
+        logger.warning("Local command unzip failed: %s", e)
         return False, msgr
 
 
@@ -529,7 +516,7 @@ def setparameter_str(xmppobject, result):
             return False, "error verify format command\n %s" % msg
     except Exception as e:
         msgr = "error verify format command %s\n%s" % (msg, traceback.format_exc())
-        logger.warning(msgr)
+        logger.warning("Local command setparameter failed: %s", e)
         return False, msgr
 
 
@@ -543,7 +530,7 @@ def getparameter_str(xmppobject, result):
         return False, cc + "\n"
     except Exception as e:
         msgr = "error verify format command %s\n%s" % (msg, traceback.format_exc())
-        logger.warning(msgr)
+        logger.warning("Local command getparameter failed: %s", e)
         return False, msgr
 
 
@@ -634,9 +621,10 @@ def set_debug_level_str(xmppobject, result):
                             )
                         return False, msgr
                     except Exception as e:
-                        logger.error(f"{traceback.format_exc()}")
-                        logger.error(
-                            f'handler module logger missing {result["data"]["loggername"]}'
+                        logger.warning(
+                            "Local command set_debug_level failed for logger %s: %s",
+                            result["data"]["loggername"],
+                            e,
                         )
                         msgr = "handler module logger missing %s\n%s" % (
                             result["data"]["loggername"],
@@ -645,13 +633,11 @@ def set_debug_level_str(xmppobject, result):
                         return False, msgr
     except Exception as e:
         msgr = "error verify format command %s\n%s" % (msg, traceback.format_exc())
-        logger.warning(msgr)
+        logger.warning("Local command set_debug_level failed: %s", e)
 
 
 def get_debug_level_str(xmppobject, result):
-    logger.error(f"get_debug_level_str {result}")
     boolresult, msg = helpcmd(xmppobject, {"data": result["action"]})
-    logger.error(f"get_debug_level_str {boolresult} {msg}")
     try:
         if "data" in result and result["data"]:
             handler_name_obj = logging.getLogger(result["data"])
@@ -661,7 +647,7 @@ def get_debug_level_str(xmppobject, result):
             name, level = levellogger()
         msgr = "logger name %s( level %s)\n" % (name, level)
         return False, msgr
-    except Exception:
+    except Exception as e:
         msgr = "error verify format command %s\n%s" % (msg, traceback.format_exc())
-        logger.warning(msgr)
+        logger.warning("Local command get_debug_level failed: %s", e)
         return False, msgr

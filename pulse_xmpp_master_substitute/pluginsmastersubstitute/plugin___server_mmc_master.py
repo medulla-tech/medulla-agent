@@ -278,8 +278,6 @@ def process_connection_ssl(self, connection):
                 raise
             if self.server_mmc_master_allowed_token:
                 tockentrame = data[: len(self.server_mmc_master_allowed_token)]
-                logger.debug(tockentrame)
-                logger.debug(self.server_mmc_master_allowed_token)
                 if tockentrame == convert.convert_to_bytes(
                     self.server_mmc_master_allowed_token
                 ):

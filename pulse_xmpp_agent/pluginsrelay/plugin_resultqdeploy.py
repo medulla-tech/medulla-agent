@@ -8,13 +8,10 @@ import traceback
 logger = logging.getLogger()
 
 DEBUGPULSEPLUGIN = 25
-plugin = {"VERSION": "1.0", "NAME": "resultqdeploy", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "1.1", "NAME": "resultqdeploy", "TYPE": "relayserver"}  # fmt: skip
 
 
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logging.getLogger().debug("###################################################")
-    logging.getLogger().debug("call %s from %s" % (plugin, message["from"]))
-    logging.getLogger().debug("###################################################")
     # plugin recuperation des slots sur error
     strjidagent = str(objectxmpp.boundjid.bare)
     try:
@@ -23,8 +20,9 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             try:
                 del objectxmpp.concurrentquickdeployments[sessionid]
             except KeyError:
-                logger.debug("Session %s missing" % sessionid)
-            logger.debug("Deleting session id %s" % sessionid)
+                logger.debug(
+                    "Quick deployment %s ended in error but held no slot", sessionid
+                )
             objectxmpp.xmpplog(
                 "Acknowledging deployment message\nFreeing quick deployment resource %s on error\n"
                 "Resource status: %s/%s"
@@ -43,7 +41,9 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 fromuser="",
             )
         except KeyError:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Failed to free the slot of quick deployment %s", sessionid
+            )
             pass
     finally:
         objectxmpp.mutex.release()

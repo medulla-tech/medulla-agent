@@ -13,15 +13,11 @@ import traceback
 from netifaces import interfaces, ifaddresses, AF_INET
 
 logger = logging.getLogger()
-plugin = {"VERSION": "2.4", "NAME": "wakeonlangroup", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "2.5", "NAME": "wakeonlangroup", "TYPE": "relayserver"}  # fmt: skip
 
 
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
     compteurcallplugin = getattr(objectxmpp, "num_call%s" % action)
-    logger.debug("compteurcallplugin = %s" % compteurcallplugin)
     if compteurcallplugin == 0:
         objectxmpp.brodcastwol = []
         if hasattr(objectxmpp.config, "wol_port"):

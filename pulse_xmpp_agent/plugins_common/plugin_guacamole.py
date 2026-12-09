@@ -10,7 +10,7 @@ import logging
 import os
 from lib.utils import set_logging_level
 
-plugin = {"VERSION": "1.21", "NAME": "guacamole", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.22", "NAME": "guacamole", "TYPE": "all"}  # fmt: skip
 
 
 logger = logging.getLogger()
@@ -67,7 +67,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         except Exception as e:
             db.close()
             dataerreur["data"]["msg"] = f"MySQL Error: {str(e)}"
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception("Guacamole connection could not be read from the database")
             raise
 
         datareversessh = {

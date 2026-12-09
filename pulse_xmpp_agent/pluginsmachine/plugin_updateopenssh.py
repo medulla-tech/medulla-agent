@@ -31,7 +31,7 @@ OPENSSHVERSION = "9.8.1"
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "2.26", "NAME": "updateopenssh", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "2.27", "NAME": "updateopenssh", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 programdata_path = os.path.join("C:\\", "ProgramData", "ssh")
 
 
@@ -40,9 +40,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
         return
-    logger.debug(" PL-SSH ###################################################")
-    logger.debug(" PL-SSH call %s from %s" % (plugin, message["from"]))
-    logger.debug(" PL-SSH ###################################################")
     try:
         # Update if version is lower
         check_medulla_conformity()
@@ -57,7 +54,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             'netsh advfirewall firewall delete rule name="SSH for Medulla"'
         )
     except Exception:
-        pass
+        logger.exception("OpenSSH version check or update failed")
 
 
 def check_medulla_conformity():
@@ -69,12 +66,10 @@ def check_medulla_conformity():
 
         if current_ssh_version == OPENSSHVERSION:
             if check_if_service_is_running():
-                logger.debug(
-                    " PL-SSH Medulla OpenSSH is correctly installed, nothing to do"
-                )
+                logger.debug("OpenSSH already installed, nothing to do")
             else:
-                logger.info(
-                    " PL-SSH Medulla OpenSSH is not correctly installed, we need to install the component."
+                logger.warning(
+                    "OpenSSH service is not installed correctly, forcing its reinstallation"
                 )
 
                 cmd = (
@@ -82,13 +77,10 @@ def check_medulla_conformity():
                     '/v "DisplayVersion" /t REG_SZ  /d "0.0" /f'
                 )
                 result = utils.simplecommand(cmd)
-                if result["code"] == 0:
-                    logger.debug(
-                        " PL-SSH Medulla OpenSSH module is ready to be reinstalled."
-                    )
-                else:
-                    logger.debug(
-                        " PL-SSH We failed to reinitialize the registry entry for Medulla OpenSSH."
+                if result["code"] != 0:
+                    logger.error(
+                        "OpenSSH registry version could not be reset: %s",
+                        result["result"],
                     )
         else:
             cmd = 'REG DELETE "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Pulse SSH" /f'
@@ -100,7 +92,9 @@ def check_medulla_conformity():
 
             result = utils.simplecommand(cmd)
             logger.debug(
-                " PL-SSH Medulla OpenSSH module is ready to be reinstalled with Medulla version."
+                "OpenSSH version %s differs from the Medulla version %s, forcing its reinstallation",
+                current_ssh_version,
+                OPENSSHVERSION,
             )
 
 
@@ -110,7 +104,7 @@ def start_sshdaemon(enable_logs=False):
         time.sleep(5)
         if check_if_service_is_running():
             if enable_logs:
-                logger.debug(" PL-SSH Medulla OpenSSH is correctly started.")
+                logger.debug("OpenSSH service started")
 
 
 def check_if_service_is_running():
@@ -130,9 +124,10 @@ def StartAndFixSshdaemon():
         if not check_if_service_is_running():
             start_sshdaemon(enable_logs=True)
             if not check_if_service_is_running():
-                logger.debug(" PL-SSH Medulla OpenSSH failed to start")
+                logger.warning(
+                    "OpenSSH service failed to start, fixing the permissions of its configuration folder"
+                )
                 FixPermission()
-                logger.debug(" PL-SSH Medulla OpenSSH permissions has been applied")
                 start_sshdaemon(enable_logs=True)
 
 
@@ -174,10 +169,7 @@ def updateopensshversion(version):
         utils.simplecommand(cmd)
 
         if result["code"] == 0:
-            logger.info(
-                " PL-SSH We successfully changed the version of OpenSSH to version %s"
-                % OPENSSHVERSION
-            )
+            logger.info("OpenSSH updated to version %s", OPENSSHVERSION)
 
         if version == "0.0":
             cmdDisplay = (
@@ -282,7 +274,7 @@ def configure_ssh(xmppobject):
     if restart_service:
         utils.simplecommand("sc stop sshdaemon")
         start_sshdaemon()
-        logger.info(" PL-SSH Medulla OpenSSH new configuration has been applied")
+        logger.info("OpenSSH configuration updated and service restarted")
 
 
 def updateopenssh(xmppobject, installed_version):
@@ -290,7 +282,7 @@ def updateopenssh(xmppobject, installed_version):
     if hasattr(xmppobject.config, "sshport"):
         Used_ssh_port = xmppobject.config.sshport
 
-    logger.info(" PL-SSH Updating OpenSSH to version %s" % OPENSSHVERSION)
+    logger.info("Updating OpenSSH to version %s", OPENSSHVERSION)
 
     if sys.platform.startswith("win"):
         if platform.architecture()[0] == "64bit":
@@ -348,9 +340,7 @@ def updateopenssh(xmppobject, installed_version):
                 os.chdir(mandriva_sshdir_path)
                 uninstall_mandriva_ssh = utils.simplecommand("uninst.exe /S")
                 if uninstall_mandriva_ssh["code"] == 0:
-                    logger.debug(
-                        " PL-SSH Uninstallation successful of the old Mandriva ssh agent."
-                    )
+                    logger.debug("Old Mandriva OpenSSH uninstalled")
 
                 os.chdir(current_dir)
                 os.rmdir(uninstall_mandriva_ssh)
@@ -362,8 +352,9 @@ def updateopenssh(xmppobject, installed_version):
                     shutil.rmtree(opensshdir_path)
                 except OSError as e:
                     logger.error(
-                        " PL-SSH Deletion of the directory %s failed, with the error: %s"
-                        % (opensshdir_path, e)
+                        "Deletion of the OpenSSH folder %s failed: %s",
+                        opensshdir_path,
+                        e,
                     )
                     return
 
@@ -377,7 +368,7 @@ def updateopenssh(xmppobject, installed_version):
                     os.path.join(install_tempdir, extracted_path), opensshdir_path
                 )
             except Exception as e:
-                logger.debug(" PL-SSH Failed to copy the files:  %s" % e)
+                logger.error("Copy of the OpenSSH files failed: %s", e)
                 return
 
             os.chdir(current_dir)
@@ -401,14 +392,16 @@ def updateopenssh(xmppobject, installed_version):
                     os.path.join(programdata_path, "sshd_config"),
                 )
             except Exception as e:
-                logger.debug(" PL-SSH Failed to copy the files:  %s" % e)
+                logger.error(
+                    "Copy of the default OpenSSH configuration failed: %s", e
+                )
                 return
 
             configure_ssh(xmppobject)
             start_sshdaemon()
         else:
             # Download error
-            logger.error(" PL-SSH %s" % txtmsg)
+            logger.error("OpenSSH download failed: %s", txtmsg)
             return
 
         if not os.path.isdir(nytrio_sshdir_path):
@@ -442,7 +435,9 @@ def updateopenssh(xmppobject, installed_version):
                                 os.path.join(rsync_dest_folder, rsync_file),
                             )
                         except Exception as e:
-                            logger.debug(" PL-SSH Failed to copy the files:  %s" % e)
+                            logger.error(
+                                "Copy of the rsync files for OpenSSH failed: %s", e
+                            )
                             return
 
             os.chdir(current_dir)
