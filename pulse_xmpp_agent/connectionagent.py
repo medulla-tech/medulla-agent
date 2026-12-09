@@ -447,10 +447,6 @@ class MUCBot(ClientXMPP):
                                     )
                                 result, message = pulseuser_profile_mustexist(username)
                                 if result is False:
-<<<<<<< HEAD
-                                    logger.error(f"{message}")
-                                logger.debug(f"{message}")
-=======
                                     logger.error(
                                         "The profile of the account %s is not usable: %s",
                                         username,
@@ -462,7 +458,6 @@ class MUCBot(ClientXMPP):
                                         username,
                                         message,
                                     )
->>>>>>> 7a085e76 (chore(agent) Clean up the agent logs and fix the defects they revealed)
                                 if sys.platform.startswith("win"):
                                     # The relay drops the packages with this account
                                     from lib.managepackage import managepackage
