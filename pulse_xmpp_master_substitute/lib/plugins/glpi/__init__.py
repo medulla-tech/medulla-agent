@@ -12,6 +12,7 @@ This module declare all the necessary stuff to connect to a glpi database in it'
 version 9.2
 """
 import logging
+import traceback
 from sqlalchemy import (
     create_engine,
     MetaData,
@@ -122,11 +123,14 @@ class Glpi:
                     self.version_instance = cls()
                     break
 
-            self.is_activated = self.version_instance.activate()
+            self.version_instance.activate()
+            self.is_activated = True
             return True
 
         except Exception as e:
             self.logger.error("We failed to connect to the Glpi database.")
+            self.logger.error("Cause: %s: %s" % (type(e).__name__, e))
+            self.logger.error(traceback.format_exc())
             self.logger.error("Please verify your configuration")
             if str(e) == "`glpi_plugin_glpiinventory_collects`":
                 self.logger.error(
