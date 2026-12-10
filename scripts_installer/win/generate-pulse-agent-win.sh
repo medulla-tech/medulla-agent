@@ -49,8 +49,7 @@ PYTHON64_FILENAME="python-3.11.9-amd64.exe"
 PYTHON_VERSION="3.11.9"
 LIBCURL_DL_FILENAME="libcurl4-8.0.1-1.tar.xz"
 LIBCURL_FILENAME="cygcurl-4.dll"
-PY_MODULES_64_FILENAMES="cheroot-9.0.0-py2.py3-none-any.whl \
-python_dateutil-2.8.2-py2.py3-none-any.whl \
+PY_MODULES_64_FILENAMES="python_dateutil-2.8.2-py2.py3-none-any.whl \
 PyNaCl-1.5.0-cp36-abi3-win_amd64.whl \
 comtypes-1.1.14-py2.py3-none-any.whl \
 paramiko-3.1.0-py3-none-any.whl \
@@ -65,33 +64,24 @@ ply-3.11-py2.py3-none-any.whl \
 repoze.lru-0.7-py3-none-any.whl \
 PyQt6_sip-13.6.0-cp311-cp311-win_amd64.whl \
 ecdsa-0.18.0-py2.py3-none-any.whl \
-portend-3.1.0-py3-none-any.whl \
 requests-2.28.2-py3-none-any.whl \
 Routes-2.5.1-py2.py3-none-any.whl \
 idna-3.4-py3-none-any.whl \
 psutil-5.9.5-cp36-abi3-win_amd64.whl \
 simplejson-3.19.1-py3-none-any.whl \
 WMI-1.5.1-py2.py3-none-any.whl \
-inflect-6.0.4-py3-none-any.whl \
 pyasn1-0.5.0-py2.py3-none-any.whl \
 sip-6.8.1-py3-none-any.whl \
 WebOb-1.8.7-py2.py3-none-any.whl \
-jaraco.classes-3.2.3-py3-none-any.whl \
 pyasn1_modules-0.3.0-py2.py3-none-any.whl \
 six-1.16.0-py2.py3-none-any.whl \
 aiodns-3.0.0-py3-none-any.whl \
-jaraco.collections-4.1.0-py3-none-any.whl \
 pycares-4.3.0-cp311-cp311-win_amd64.whl \
 slixmpp-1.8.5.tar.gz \
-autocommand-2.2.2-py3-none-any.whl \
-jaraco.context-4.3.0-py3-none-any.whl \
 pycparser-2.21-py2.py3-none-any.whl \
 bcrypt-4.0.1-cp36-abi3-win_amd64.whl \
-jaraco.functools-3.6.0-py3-none-any.whl \
 pycryptodome-3.18.0-cp35-abi3-win_amd64.whl \
-tempora-5.2.2-py3-none-any.whl \
 certifi-2022.12.7-py3-none-any.whl \
-jaraco.text-3.11.1-py3-none-any.whl \
 pycurl-7.45.1-cp311-cp311-win_amd64.whl \
 toml-0.10.2-py2.py3-none-any.whl \
 cffi-1.15.1-cp311-cp311-win_amd64.whl \
@@ -99,12 +89,10 @@ lxml-4.9.2-cp311-cp311-win_amd64.whl \
 pydantic-1.10.7-cp311-cp311-win_amd64.whl \
 typing_extensions-4.5.0-py3-none-any.whl \
 chardet-5.1.0-py3-none-any.whl \
-more_itertools-9.1.0-py3-none-any.whl \
 pyparsing-3.0.9-py3-none-any.whl \
 urllib3-1.26.15-py2.py3-none-any.whl \
 charset_normalizer-3.1.0-cp311-cp311-win_amd64.whl \
 netifaces_plus-0.12.4-cp311-cp311-win_amd64.whl \
-zc.lockfile-3.0.post1-py3-none-any.whl \
 pypiwin32-223-py3-none-any.whl \
 PyYAML-6.0.1-cp311-cp311-win_amd64.whl \
 lmdb-1.4.1-cp311-cp311-win_amd64.whl \
