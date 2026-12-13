@@ -30,6 +30,8 @@ Unicode True
 ; Variables replaced by the script calling the nsi
 !define PYTHON64_FILENAME "@@PYTHON64_FILENAME@@"
 !define PYTHON_VERSION "@@PYTHON_VERSION@@"
+; Version mineure (ex. 3.14) : un changement impose de migrer Python
+!define PYTHON_MINOR "@@PYTHON_MINOR@@"
 !define LIBCURL_FILENAME "@@LIBCURL_FILENAME@@"
 
 !define PULSE_AGENT_FILENAME "@@PULSE_AGENT_FILENAME@@"
@@ -157,6 +159,9 @@ SectionEnd
 
 
 ; ####################### Python installation #######################
+Var PYTHON_INSTALLED_VERSION
+Var PYTHON_INSTALLED_MINOR
+
 Section "Python" sec_py
   SetOutPath "$INSTDIR\tmp"
   ${LogString} ""
@@ -172,18 +177,37 @@ Section "Python" sec_py
   Var /GLOBAL PYTHON_FILENAME
   StrCpy $PYTHON_FILENAME "${PYTHON64_FILENAME}"
 
-  ; Check Python version
-  Var /GLOBAL PYTHON_INSTALLED_VERSION
-  Var /GLOBAL PYTHON_VERSION
-  StrCpy $PYTHON_INSTALLED_VERSION "0"
-  StrCpy $PYTHON_VERSION "0"
-  nsExec::ExecToStack "c:\Program Files\Python3\python.exe -V"
-  Pop $0
-  Pop $1
-  StrCpy $0 $1 "" -8
-  ${LogString} "Python installed version is $0" 
-  IntCmp $0 $PYTHON_VERSION SkipPythonInstall done SkipPythonInstall 
-  done:
+  ; Version de Python installée : complète (3.11.9) et mineure (3.11),
+  ; vides si Python est absent ou inutilisable
+  StrCpy $PYTHON_INSTALLED_VERSION ""
+  StrCpy $PYTHON_INSTALLED_MINOR ""
+  ${If} ${FileExists} "$PROGRAMFILES64\Python3\python.exe"
+    nsExec::ExecToStack `"$PROGRAMFILES64\Python3\python.exe" -c "import sys;sys.stdout.write('%d.%d.%d' % sys.version_info[:3])"`
+    Pop $0
+    Pop $1
+    ${If} $0 == 0
+      StrCpy $PYTHON_INSTALLED_VERSION $1
+    ${EndIf}
+    nsExec::ExecToStack `"$PROGRAMFILES64\Python3\python.exe" -c "import sys;sys.stdout.write('%d.%d' % sys.version_info[:2])"`
+    Pop $0
+    Pop $1
+    ${If} $0 == 0
+      StrCpy $PYTHON_INSTALLED_MINOR $1
+    ${EndIf}
+  ${EndIf}
+  ${LogString} "Python installed: '$PYTHON_INSTALLED_VERSION', expected: '${PYTHON_VERSION}'"
+
+  ; Déjà à la bonne version : rien à installer
+  ${If} $PYTHON_INSTALLED_VERSION == "${PYTHON_VERSION}"
+    Goto SkipPythonInstall
+  ${EndIf}
+  ; Autre version mineure (ex. 3.11 -> 3.14) : migration avant installation.
+  ; Même version mineure (ex. 3.14.9 -> 3.14.10) ou Python absent :
+  ; installation directe (mise à jour en place).
+  ${If} $PYTHON_INSTALLED_MINOR != ""
+  ${AndIf} $PYTHON_INSTALLED_MINOR != "${PYTHON_MINOR}"
+    Call MigratePython
+  ${EndIf}
 
   ; Install Python
   InstallPython:
@@ -401,6 +425,8 @@ Section "!${PRODUCT_NAME}" sec_app
     SetErrorLevel 128
     Quit
   ${EndIf}
+  ; Après une migration de Python : état de l'agent remis en place
+  Call RestoreAgentState
 
   ; Install of Kiosk
   StrCpy $0 `$PROGRAMFILES64\Python3\Scripts\pip3 install --quiet --upgrade --no-index --find-links="$INSTDIR\tmp" ${KIOSK_FILENAME}`
@@ -534,7 +560,9 @@ Section "!${PRODUCT_NAME}" sec_app
   ${EndSwitch}
   ${LogString} $0
 
-  CopyFiles /SILENT "$PROGRAMFILES64\Python3\Lib\site-packages\pywin32_system32\pywintypes27.dll" "$PROGRAMFILES64\Python3\Lib\site-packages\win32\"
+  ; pythonservice.exe (service Windows) a besoin de pywintypesXY.dll à côté de lui,
+  ; quel que soit XY (version de Python)
+  CopyFiles /SILENT "$PROGRAMFILES64\Python3\Lib\site-packages\pywin32_system32\pywintypes*.dll" "$PROGRAMFILES64\Python3\Lib\site-packages\win32\"
   StrCpy $0 `$PROGRAMFILES64\Python3\python.exe "$INSTDIR\bin\${PULSE_SERVICE_FILENAME}" --startup=auto install`
   ${LogString} "Running $0"
   nsExec::ExecToLog $0
@@ -966,3 +994,100 @@ FunctionEnd
 
 !macroend
 !insertmacro StopMedullaServices "un."
+
+; ---------------------------------------------------------------------------
+; Migration de Python vers une autre version mineure (ex. 3.11 -> 3.14).
+; Les paquets compilés pour l'ancienne version ne fonctionnent pas avec la
+; nouvelle : l'ancien Python est désinstallé et son dossier vidé, puis la
+; section Python installe la nouvelle version et les paquets. L'état de
+; l'agent (dossiers INFOSTMP : JID, empreintes, reprises...) est conservé.
+; ---------------------------------------------------------------------------
+Function MigratePython
+  ${LogString} "Python $PYTHON_INSTALLED_MINOR found, ${PYTHON_MINOR} expected: migrating Python"
+
+  ; Arrêt de l'agent, puis des processus lancés depuis ce Python (kiosk,
+  ; fenêtres) : uniquement ceux de ce dossier, pas les autres Python du poste
+  nsExec::Exec 'sc stop medullaagent'
+  nsExec::Exec 'sc stop medullanetnotify'
+  Sleep 5000
+  StrCpy $0 `powershell -NoProfile -NonInteractive -Command "Get-Process | Where-Object { $$_.Path -like '$PROGRAMFILES64\Python3\*' } | Stop-Process -Force"`
+  ${LogString} "Running $0"
+  nsExec::ExecToLog $0
+  Pop $1
+
+  ; Sauvegarde de l'état de l'agent
+  RMDir /r "$INSTDIR\tmp\agent-state"
+  ${If} ${FileExists} "$PROGRAMFILES64\Python3\Lib\site-packages\pulse_xmpp_agent\INFOSTMP\*.*"
+    CreateDirectory "$INSTDIR\tmp\agent-state\INFOSTMP"
+    CopyFiles /SILENT "$PROGRAMFILES64\Python3\Lib\site-packages\pulse_xmpp_agent\INFOSTMP\*.*" "$INSTDIR\tmp\agent-state\INFOSTMP"
+  ${EndIf}
+  ${If} ${FileExists} "$PROGRAMFILES64\Python3\Lib\site-packages\pulse_xmpp_agent\lib\INFOSTMP\*.*"
+    CreateDirectory "$INSTDIR\tmp\agent-state\lib\INFOSTMP"
+    CopyFiles /SILENT "$PROGRAMFILES64\Python3\Lib\site-packages\pulse_xmpp_agent\lib\INFOSTMP\*.*" "$INSTDIR\tmp\agent-state\lib\INFOSTMP"
+  ${EndIf}
+
+  ; Désinstallation de l'ancien Python par son programme d'installation
+  ; officiel (entrée « Python 3.x.y (64-bit) », vue 32 ou 64 bits)
+  StrCpy $R6 ""
+  SetRegView 32
+  Call FindPythonUninstall
+  ${If} $R6 == ""
+    SetRegView 64
+    Call FindPythonUninstall
+  ${EndIf}
+  SetRegView 32
+  ${If} $R6 != ""
+    ${LogString} "Running $R6"
+    nsExec::ExecToLog $R6
+    Pop $1
+    ${LogString} "Return code was: $1"
+  ${Else}
+    ${LogString} "No uninstaller found for Python $PYTHON_INSTALLED_MINOR, removing its folder only"
+  ${EndIf}
+
+  ; Restes de l'ancienne version, dont les paquets compilés pour elle
+  RMDir /r "$PROGRAMFILES64\Python3"
+  ${If} ${FileExists} "$PROGRAMFILES64\Python3\python.exe"
+    ${LogString} "Warning: $PROGRAMFILES64\Python3 could not be fully removed"
+  ${EndIf}
+FunctionEnd
+
+; Cherche le désinstalleur silencieux de « Python <version mineure installée>.x »
+; Résultat dans $R6 (vide si absent).
+Function FindPythonUninstall
+  StrCpy $R0 0
+  StrCpy $R5 "Python $PYTHON_INSTALLED_MINOR."
+  StrLen $R7 $R5
+  ${Do}
+    ClearErrors
+    EnumRegKey $R1 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall" $R0
+    ${If} ${Errors}
+    ${OrIf} $R1 == ""
+      ${ExitDo}
+    ${EndIf}
+    IntOp $R0 $R0 + 1
+    ReadRegStr $R2 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R1" "DisplayName"
+    StrCpy $R3 $R2 $R7
+    ${If} $R3 == $R5
+      ReadRegStr $R4 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R1" "QuietUninstallString"
+      ${If} $R4 != ""
+        StrCpy $R6 $R4
+        ${ExitDo}
+      ${EndIf}
+    ${EndIf}
+  ${Loop}
+FunctionEnd
+
+; Remet l'état de l'agent sauvegardé par MigratePython
+Function RestoreAgentState
+  ${If} ${FileExists} "$INSTDIR\tmp\agent-state\*.*"
+    ${LogString} "Restoring agent state saved before the Python migration"
+    CreateDirectory "$PROGRAMFILES64\Python3\Lib\site-packages\pulse_xmpp_agent\INFOSTMP"
+    CopyFiles /SILENT "$INSTDIR\tmp\agent-state\INFOSTMP\*.*" "$PROGRAMFILES64\Python3\Lib\site-packages\pulse_xmpp_agent\INFOSTMP"
+    CreateDirectory "$PROGRAMFILES64\Python3\Lib\site-packages\pulse_xmpp_agent\lib\INFOSTMP"
+    CopyFiles /SILENT "$INSTDIR\tmp\agent-state\lib\INFOSTMP\*.*" "$PROGRAMFILES64\Python3\Lib\site-packages\pulse_xmpp_agent\lib\INFOSTMP"
+    ; Comme lors de toute réinstallation (voir section de l'agent)
+    Delete "$PROGRAMFILES64\Python3\Lib\site-packages\pulse_xmpp_agent\lib\INFOSTMP\JIDSUFFIXE"
+    RMDir /r "$INSTDIR\tmp\agent-state"
+  ${EndIf}
+FunctionEnd
