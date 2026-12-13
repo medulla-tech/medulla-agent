@@ -21,6 +21,7 @@ import random
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -967,6 +968,30 @@ def get_asyncio_loop():
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         return loop
+
+
+def xmpp_tls_compat(xmpp_client):
+    """
+    Contexte TLS du client XMPP identique d'une version de Python à l'autre.
+
+    - Depuis Python 3.13, ssl.create_default_context() active
+      VERIFY_X509_STRICT, qui refuse des certificats d'autorité sans certaines
+      extensions (Basic Constraints critique, Authority Key Identifier...).
+    - L'agent se connecte par adresse IP : slixmpp passe alors un
+      server_hostname vide à STARTTLS. Les versions récentes de Python
+      (3.13.x, 3.14.x) refusent désormais check_hostname sans server_hostname,
+      alors que les précédentes ignoraient le contrôle du nom dans ce cas.
+
+    On garde la vérification de la chaîne de confiance (CERT_REQUIRED) et on
+    reproduit le comportement des anciennes versions pour le reste.
+    """
+    try:
+        ctx = xmpp_client.ssl_context
+        ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_REQUIRED
+    except Exception:
+        logging.getLogger().debug("TLS context unchanged", exc_info=True)
 
 
 def call_plugin_separate(name, *args, **kwargs):

@@ -13,7 +13,6 @@ from slixmpp.exceptions import IqError, IqTimeout
 from slixmpp.xmlstream.stanzabase import ET
 import slixmpp
 import asyncio
-import ssl
 import configparser
 
 if sys.platform == "win32":
@@ -54,6 +53,7 @@ from lib.agentconffile import (
 )
 from lib.utils import (
     get_asyncio_loop,
+    xmpp_tls_compat,
     getIpXmppInterface,
     subnetnetwork,
     check_exist_ip_port,
@@ -140,6 +140,7 @@ class MUCBot(ClientXMPP):
         logging.getLogger("slixmpp").setLevel(conf.log_level_slixmpp)
 
         ClientXMPP.__init__(self, conf.jidagent, conf.confpassword)
+        xmpp_tls_compat(self)
         self.config = conf
 
         # Create tmp config file
@@ -1060,11 +1061,9 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
             xmpp.use_ssl = False
             xmpp.ca_certs = None
 
-            # Disable certificate verification - create custom SSL context
-            ssl_context = ssl.create_default_context()
-            ssl_context.check_hostname = False
-            ssl_context.verify_mode = ssl.CERT_NONE
-            xmpp.ssl_context = ssl_context
+            # Certificate chain verified, host name not checked (the agent
+            # connects by IP address): see lib.utils.xmpp_tls_compat.
+            xmpp_tls_compat(xmpp)
 
             try:
                 connect_xmpp(xmpp, xmpp.address)

@@ -21,7 +21,7 @@ from sqlalchemy import create_engine
 from sqlalchemy import text
 from sqlalchemy import Column, String, Integer, DateTime, Text
 from optparse import OptionParser
-from lib.utils import StreamToLogger, get_asyncio_loop
+from lib.utils import StreamToLogger, get_asyncio_loop, xmpp_tls_compat
 
 import copy
 
@@ -235,6 +235,7 @@ if True:  # Python 3 uniquement
 class MUCBot(slixmpp.ClientXMPP):
     def __init__(self, conf):  # jid, password, room, nick):
         slixmpp.ClientXMPP.__init__(self, conf.Jid, conf.Password)
+        xmpp_tls_compat(self)
         self.engine = None
         self.config = conf
         self.add_event_handler("register", self.register)
