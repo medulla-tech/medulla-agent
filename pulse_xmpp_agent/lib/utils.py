@@ -32,7 +32,10 @@ from datetime import datetime, timedelta, timezone
 from pprint import pprint
 from xml.dom.minidom import parseString
 
-import netifaces
+try:
+    import netifaces
+except ImportError:  # netifaces_plus absent (ex. Python récent sans wheel)
+    from . import netifaces_compat as netifaces
 import psutil
 import requests
 

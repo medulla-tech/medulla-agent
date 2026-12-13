@@ -28,7 +28,10 @@ from lib.utils import (
 from lib.configuration import setconfigfile
 import traceback
 import logging
-import netifaces
+try:
+    import netifaces
+except ImportError:  # netifaces_plus absent (ex. Python récent sans wheel)
+    from lib import netifaces_compat as netifaces
 import re
 from .managepackage import managepackage
 from tempfile import mkstemp

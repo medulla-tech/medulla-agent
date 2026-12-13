@@ -7,7 +7,10 @@ import sys
 import os
 import logging
 import configparser
-import netifaces
+try:
+    import netifaces
+except ImportError:  # netifaces_plus absent (ex. Python récent sans wheel)
+    from lib import netifaces_compat as netifaces
 import random
 import json
 import hashlib

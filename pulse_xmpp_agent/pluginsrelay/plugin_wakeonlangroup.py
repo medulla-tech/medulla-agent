@@ -10,7 +10,10 @@ except ModuleNotFoundError:
     import wakeonlan as wol
 import logging
 import traceback
-from netifaces import interfaces, ifaddresses, AF_INET
+try:
+    from netifaces import interfaces, ifaddresses, AF_INET
+except ImportError:  # netifaces_plus absent
+    from lib.netifaces_compat import interfaces, ifaddresses, AF_INET
 
 logger = logging.getLogger()
 plugin = {"VERSION": "2.5", "NAME": "wakeonlangroup", "TYPE": "relayserver"}  # fmt: skip

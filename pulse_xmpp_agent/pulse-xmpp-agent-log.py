@@ -8,7 +8,10 @@ import os
 import logging
 import configparser
 import slixmpp
-import netifaces
+try:
+    import netifaces
+except ImportError:  # netifaces_plus absent (ex. Python récent sans wheel)
+    from lib import netifaces_compat as netifaces
 import random
 from slixmpp.exceptions import IqError, IqTimeout
 import json
