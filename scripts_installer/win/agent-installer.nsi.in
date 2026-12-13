@@ -531,7 +531,7 @@ Section "!${PRODUCT_NAME}" sec_app
   ; Create log folder to hold agent logs
   CreateDirectory $INSTDIR\var\log
 
-  ; Lanceur natif signé (medulla.exe / medullaw.exe) : remplace l'ancienne
+  ; Lanceur natif signé (medulla.exe) : remplace l'ancienne
   ; copie renommée de python.exe. Il doit être à côté de la DLL Python.
   !if /FileExists "launcher/medulla.exe"
     SetOutPath "$PROGRAMFILES64\Python3"
@@ -539,8 +539,10 @@ Section "!${PRODUCT_NAME}" sec_app
     ; l'installation ; pulse-service.py retombe alors sur python.exe.
     SetOverwrite try
     File "launcher/medulla.exe"
-    File "launcher/medullaw.exe"
     SetOverwrite on
+    ; medullaw.exe n'est plus livré : notifications et kiosk utilisent
+    ; pythonw.exe, déjà signé par la Python Software Foundation.
+    Delete /REBOOTOK "$PROGRAMFILES64\Python3\medullaw.exe"
   !endif
 
   ; Create Medulla service

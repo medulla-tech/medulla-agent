@@ -42,13 +42,16 @@ if sys.platform.startswith("win"):
 
 PYTHON_DIR = "C:\\Program Files\\Python3"
 PYTHONW = PYTHON_DIR + "\\pythonw.exe"
-MEDULLAW = PYTHON_DIR + "\\medullaw.exe"
 NO_SESSION = 0xFFFFFFFF
 WAIT_TIMEOUT_CODE = 124  # même convention que coreutils timeout
 
 
-def is_medulla_launcher(path):
-    """Vrai si path est le lanceur natif Medulla (OriginalFilename = nom du fichier)."""
+MEDULLA_EXE = PYTHON_DIR + "\\medulla.exe"
+
+
+def is_medulla_launcher(path=MEDULLA_EXE):
+    """Vrai si path est le lanceur natif Medulla (OriginalFilename = nom du
+    fichier), et non une ancienne copie renommée de python.exe."""
     import os
 
     try:
@@ -62,11 +65,9 @@ def is_medulla_launcher(path):
 
 
 def gui_python():
-    """medullaw.exe (lanceur signé NATSU SAS) s'il est installé, sinon pythonw.exe."""
-    import os
-
-    if os.path.isfile(MEDULLAW) and is_medulla_launcher(MEDULLAW):
-        return MEDULLAW
+    """Interpréteur des processus lancés dans la session utilisateur
+    (notifications, kiosk) : pythonw.exe, signé par la Python Software
+    Foundation. Aucun binaire Medulla supplémentaire à signer."""
     return PYTHONW
 
 

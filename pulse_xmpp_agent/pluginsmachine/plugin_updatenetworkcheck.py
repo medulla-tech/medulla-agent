@@ -20,7 +20,7 @@ from lib.agentconffile import (
 NETWORKVERSION = "5.6.6"
 
 logger = logging.getLogger()
-plugin = {"VERSION": "2.10", "NAME": "updatenetworkcheck", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
+plugin = {"VERSION": "2.11", "NAME": "updatenetworkcheck", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -36,8 +36,93 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             remove_old_service()
             updatenetworkcheck(xmppobject)
             updatenetworkcheckversion(installed_version)
+        host_on_medulla_launcher()
     except Exception:
         logger.exception("Medulla network notify update failed")
+
+
+def medulla_launcher():
+    """Chemin du lanceur natif medulla.exe s'il est installé, sinon None."""
+    try:
+        from lib.winsession import MEDULLA_EXE, is_medulla_launcher
+    except ImportError:
+        return None
+    if os.path.isfile(MEDULLA_EXE) and is_medulla_launcher(MEDULLA_EXE):
+        return MEDULLA_EXE
+    return None
+
+
+def host_on_medulla_launcher():
+    """Fait héberger le service medullanetnotify par medulla.exe --service
+    (lanceur signé) au lieu de medullanetnotify.exe, copie renommée de
+    pythonservice.exe. Sans lanceur natif, rien ne change."""
+    import pywintypes
+    import win32service
+
+    launcher = medulla_launcher()
+    if launcher is None:
+        return
+    target = '"%s" --service medullanetnotify' % launcher
+    scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+    try:
+        try:
+            svc = win32service.OpenService(
+                scm,
+                "medullanetnotify",
+                win32service.SERVICE_QUERY_CONFIG
+                | win32service.SERVICE_CHANGE_CONFIG
+                | win32service.SERVICE_QUERY_STATUS
+                | win32service.SERVICE_STOP
+                | win32service.SERVICE_START,
+            )
+        except pywintypes.error:
+            return  # service pas encore installé
+        try:
+            current = win32service.QueryServiceConfig(svc)[3]
+            if current.strip().lower() != target.lower():
+                win32service.ChangeServiceConfig(
+                    svc,
+                    win32service.SERVICE_NO_CHANGE,
+                    win32service.SERVICE_NO_CHANGE,
+                    win32service.SERVICE_NO_CHANGE,
+                    target,
+                    None,
+                    0,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                logger.info("Medulla network notify service now hosted by %s", launcher)
+                _restart_service(svc)
+        finally:
+            win32service.CloseServiceHandle(svc)
+    finally:
+        win32service.CloseServiceHandle(scm)
+
+    old_copy = os.path.join(os.path.dirname(launcher), "medullanetnotify.exe")
+    if os.path.isfile(old_copy):
+        try:
+            os.remove(old_copy)
+        except OSError as err:
+            logger.debug("Could not remove %s yet: %s", old_copy, err)
+
+
+def _restart_service(svc):
+    import time
+    import win32service
+
+    state = win32service.QueryServiceStatus(svc)[1]
+    if state != win32service.SERVICE_STOPPED:
+        try:
+            win32service.ControlService(svc, win32service.SERVICE_CONTROL_STOP)
+        except Exception:
+            pass
+        for _ in range(30):
+            if win32service.QueryServiceStatus(svc)[1] == win32service.SERVICE_STOPPED:
+                break
+            time.sleep(1)
+    win32service.StartService(svc, None)
 
 
 def remove_old_service():
@@ -236,7 +321,10 @@ def updatenetworkcheck(xmppobject):
             querycmd = "sc query medullanetnotify"
             querycmd_result = utils.simplecommand(querycmd)
             # We need to have a copy of pythonservices named based on _exe_name_
-            if not os.path.isfile(os.path.join(python3_path, "medullanetnotify.exe")):
+            # (not needed when medulla.exe hosts the service)
+            if medulla_launcher() is None and not os.path.isfile(
+                os.path.join(python3_path, "medullanetnotify.exe")
+            ):
                 try:
                     shutil.copyfile(
                         os.path.join(win32_path, "pythonservice.exe"),

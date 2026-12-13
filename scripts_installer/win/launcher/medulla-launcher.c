@@ -10,13 +10,16 @@
  * Authenticode) qui charge l'interpréteur Python installé à côté de lui et
  * lui passe la ligne de commande telle quelle (Py_Main).
  *
- *   medulla.exe   : sous-système console, utilisé par le service
- *   medullaw.exe  : sous-système fenêtré (MEDULLA_GUI), pour notifications et kiosk
+ * medulla.exe --service <nom> : hôte des services Windows Medulla, à la place
+ * de pythonservice.exe (pywin32, non signé) et de sa copie renommée
+ * medullanetnotify.exe. Démarre le script Python du service avec
+ * medulla.exe, le relance s'il s'arrête, et arrête toute son arborescence
+ * de processus à l'arrêt du service.
+ *   medullaagent     : <agent>\launcher.py -t machine
+ *   medullanetnotify : Medulla\bin\networkevents.py
  *
- * medulla.exe --service [nom] : hôte du service Windows de l'agent, à la place
- * de pythonservice.exe (pywin32, non signé). Démarre l'agent
- * (medulla.exe <agent>\launcher.py -t machine), le relance s'il s'arrête,
- * et arrête toute son arborescence de processus à l'arrêt du service.
+ * Les processus lancés dans la session utilisateur (notifications, kiosk)
+ * utilisent pythonw.exe, signé par la Python Software Foundation.
  *
  * Sécurité :
  *   - la DLL Python est chargée par chemin absolu depuis le dossier du lanceur,
@@ -52,9 +55,7 @@ typedef int(__cdecl *py_main_t)(int, wchar_t **);
 static void report(const wchar_t *msg)
 {
     OutputDebugStringW(msg);
-#ifndef MEDULLA_GUI
     fwprintf(stderr, L"%ls\n", msg);
-#endif
 }
 
 /* Cherche pythonXY.dll (et non python3.dll, simple redirection) dans dir.
@@ -145,21 +146,36 @@ static int run(int argc, wchar_t **argv)
     return py_main(argc, argv);
 }
 
-#ifndef MEDULLA_GUI
 /* ------------------------------------------------------------------------
- * Mode service : medulla.exe --service [nom]
+ * Mode service : medulla.exe --service <nom>
  * ------------------------------------------------------------------------ */
 
-#define SERVICE_DEFAULT_NAME L"medullaagent"
-#define RESTART_DELAY_MS 30000
 #define STOP_WAIT_HINT_MS 30000
 
-static wchar_t g_service_name[256] = SERVICE_DEFAULT_NAME;
+struct service_def {
+    const wchar_t *name;
+    const wchar_t *script;   /* relatif à g_base (Program Files) */
+    const wchar_t *args;
+    const wchar_t *pid_dir;  /* dossier des fichiers PID, relatif à g_base */
+    const wchar_t *pid_files[3];
+    DWORD restart_delay_ms;
+};
+
+static const struct service_def SERVICES[] = {
+    {L"medullaagent", L"Python3\\Lib\\site-packages\\pulse_xmpp_agent\\launcher.py",
+     L" -t machine", L"Python3\\Lib\\site-packages\\pulse_xmpp_agent\\INFOSTMP",
+     {L"pidlauncher", L"pidconnection", L"pidagent"}, 30000},
+    {L"medullanetnotify", L"Medulla\\bin\\networkevents.py", L"", L"Medulla\\bin",
+     {L".PID_NETWORKS_ENVENTS", NULL, NULL}, 5000},
+};
+
+static const struct service_def *g_def;
+static wchar_t g_service_name[256];
 static SERVICE_STATUS_HANDLE g_status_handle;
 static SERVICE_STATUS g_status;
 static HANDLE g_stop_event;
 static wchar_t g_exe[PATH_MAX_W];
-static wchar_t g_agent_dir[PATH_MAX_W];
+static wchar_t g_base[PATH_MAX_W]; /* dossier parent de Python3 (Program Files) */
 
 static void service_log(WORD type, const wchar_t *msg)
 {
@@ -234,18 +250,18 @@ static void kill_tree(DWORD pid, int depth)
     }
 }
 
-/* PID écrits par l'agent dans INFOSTMP (launcher, connecteur, agent). */
+/* PID écrits par les scripts Python du service (fichiers PID). */
 static void kill_from_pid_files(void)
 {
-    static const wchar_t *names[] = {L"pidlauncher", L"pidconnection", L"pidagent"};
-    wchar_t path[PATH_MAX_W];
+    static wchar_t path[PATH_MAX_W];
     char buf[32];
     size_t i;
 
-    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    for (i = 0; i < 3 && g_def->pid_files[i] != NULL; i++) {
         HANDLE f;
         DWORD read = 0;
-        if (_snwprintf(path, PATH_MAX_W, L"%ls\\INFOSTMP\\%ls", g_agent_dir, names[i]) < 0)
+        if (_snwprintf(path, PATH_MAX_W, L"%ls\\%ls\\%ls", g_base, g_def->pid_dir,
+                       g_def->pid_files[i]) < 0)
             continue;
         f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -264,8 +280,8 @@ static BOOL start_agent(PROCESS_INFORMATION *pi)
     static wchar_t cmdline[PATH_MAX_W];
     STARTUPINFOW si;
 
-    if (_snwprintf(cmdline, PATH_MAX_W, L"\"%ls\" \"%ls\\launcher.py\" -t machine",
-                   g_exe, g_agent_dir) < 0)
+    if (_snwprintf(cmdline, PATH_MAX_W, L"\"%ls\" \"%ls\\%ls\"%ls", g_exe, g_base,
+                   g_def->script, g_def->args) < 0)
         return FALSE;
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
@@ -300,14 +316,14 @@ static void WINAPI service_main(DWORD argc, LPWSTR *argv)
 
         running = start_agent(&pi);
         if (running) {
-            _snwprintf(msg, PATH_MAX_W + 128, L"Agent started: %ls, PID %lu", g_exe,
-                       (unsigned long)pi.dwProcessId);
+            _snwprintf(msg, PATH_MAX_W + 128, L"Started: %ls\\%ls, PID %lu", g_base,
+                       g_def->script, (unsigned long)pi.dwProcessId);
             service_log(EVENTLOG_INFORMATION_TYPE, msg);
             waits[0] = g_stop_event;
             waits[1] = pi.hProcess;
             rc = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
         } else {
-            _snwprintf(msg, PATH_MAX_W + 128, L"Agent could not be started (error %lu)",
+            _snwprintf(msg, PATH_MAX_W + 128, L"Could not be started (error %lu)",
                        (unsigned long)GetLastError());
             service_log(EVENTLOG_ERROR_TYPE, msg);
             rc = WAIT_OBJECT_0 + 1;
@@ -319,15 +335,15 @@ static void WINAPI service_main(DWORD argc, LPWSTR *argv)
             DWORD code = 0;
             GetExitCodeProcess(pi.hProcess, &code);
             _snwprintf(msg, PATH_MAX_W + 128,
-                       L"Agent stopped (exit code %lu), restart in %d seconds",
-                       (unsigned long)code, RESTART_DELAY_MS / 1000);
+                       L"Stopped (exit code %lu), restart in %lu seconds",
+                       (unsigned long)code, (unsigned long)(g_def->restart_delay_ms / 1000));
             service_log(EVENTLOG_WARNING_TYPE, msg);
             kill_tree(pi.dwProcessId, 0);
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
             running = FALSE;
         }
-        if (WaitForSingleObject(g_stop_event, RESTART_DELAY_MS) == WAIT_OBJECT_0)
+        if (WaitForSingleObject(g_stop_event, g_def->restart_delay_ms) == WAIT_OBJECT_0)
             break;
     }
 
@@ -337,7 +353,7 @@ static void WINAPI service_main(DWORD argc, LPWSTR *argv)
         CloseHandle(pi.hProcess);
     }
     kill_from_pid_files();
-    service_log(EVENTLOG_INFORMATION_TYPE, L"Agent stopped by the service");
+    service_log(EVENTLOG_INFORMATION_TYPE, L"Stopped by the service");
     set_status(SERVICE_STOPPED, NO_ERROR, 0);
 }
 
@@ -347,20 +363,29 @@ static int run_service(int argc, wchar_t **argv)
     wchar_t *sep;
     DWORD len;
 
-    if (argc >= 3 && wcslen(argv[2]) < 256)
-        wcscpy(g_service_name, argv[2]);
+    size_t i;
+    const wchar_t *name = argc >= 3 ? argv[2] : L"medullaagent";
+
+    for (i = 0; i < sizeof(SERVICES) / sizeof(SERVICES[0]); i++)
+        if (_wcsicmp(name, SERVICES[i].name) == 0)
+            g_def = &SERVICES[i];
+    if (g_def == NULL) {
+        report(L"medulla: service inconnu (medullaagent, medullanetnotify)");
+        return 1;
+    }
+    wcscpy(g_service_name, g_def->name);
     SetDllDirectoryW(L"");
     len = GetModuleFileNameW(NULL, g_exe, PATH_MAX_W);
     if (len == 0 || len >= PATH_MAX_W)
         return 1;
-    wcscpy(g_agent_dir, g_exe);
-    sep = wcsrchr(g_agent_dir, L'\\');
-    if (sep == NULL)
-        return 1;
-    *sep = L'\0';
-    if (wcslen(g_agent_dir) + 40 >= PATH_MAX_W)
-        return 1;
-    wcscat(g_agent_dir, L"\\Lib\\site-packages\\pulse_xmpp_agent");
+    /* <base>\Python3\medulla.exe -> <base> */
+    wcscpy(g_base, g_exe);
+    for (i = 0; i < 2; i++) {
+        sep = wcsrchr(g_base, L'\\');
+        if (sep == NULL)
+            return 1;
+        *sep = L'\0';
+    }
 
     table[0].lpServiceName = g_service_name;
     table[0].lpServiceProc = service_main;
@@ -372,22 +397,10 @@ static int run_service(int argc, wchar_t **argv)
     }
     return 0;
 }
-#endif /* !MEDULLA_GUI */
 
-#ifdef MEDULLA_GUI
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
-{
-    (void)inst;
-    (void)prev;
-    (void)cmdline;
-    (void)show;
-    return run(__argc, __wargv);
-}
-#else
 int wmain(int argc, wchar_t **argv)
 {
     if (argc >= 2 && wcscmp(argv[1], L"--service") == 0)
         return run_service(argc, argv);
     return run(argc, argv);
 }
-#endif

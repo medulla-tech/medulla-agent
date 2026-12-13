@@ -4,13 +4,8 @@
 #include <winver.h>
 #include "version.h"
 
-#ifdef MEDULLA_GUI
-#define FILE_NAME "medullaw.exe"
-#define FILE_DESC "Medulla Agent (interface utilisateur)"
-#else
 #define FILE_NAME "medulla.exe"
 #define FILE_DESC "Medulla Agent"
-#endif
 
 1 ICON "artwork/install.ico"
 

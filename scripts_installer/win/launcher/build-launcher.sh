@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Compile medulla.exe et medullaw.exe (x86-64) avec mingw-w64.
+# Compile medulla.exe (x86-64) avec mingw-w64.
 # Usage : build-launcher.sh <version> <dossier_sortie>
 #   Prérequis Debian : apt install gcc-mingw-w64-x86-64
 # CC / WINDRES peuvent être surchargés (ex. tests avec zig).
@@ -35,5 +35,4 @@ build() { # $1 nom, $2 options ressource+compilation, $3 options compilation seu
 }
 
 build medulla "" ""
-build medullaw "-DMEDULLA_GUI" "-Wl,--subsystem,windows"
-echo "Lanceurs compilés dans $OUT : medulla.exe medullaw.exe"
+echo "Lanceur compilé dans $OUT : medulla.exe"
