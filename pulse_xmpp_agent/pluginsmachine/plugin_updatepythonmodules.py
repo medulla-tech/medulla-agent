@@ -14,7 +14,7 @@ BEFOREAGENTVERSION = "5.6.3"
 # All agent versions before that version will have the python modules updated.
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.1", "NAME": "updatepythonmodules", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
+plugin = {"VERSION": "1.2", "NAME": "updatepythonmodules", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -59,9 +59,9 @@ def updatepythonmodules(xmppobject, installed_version):
             ).downloadurl()
             if result:
                 cmd = (
-                    'C:\\Program\\ Files\\Python%s\\Scripts\\pip%s install --quiet --upgrade --no-index --find-links="%s" %s'
+                    # python.exe -m pip: python.exe is signed, Scripts\\pip.exe is not
+                    'C:\\Progra~1\\Python%s\\python.exe -m pip install --quiet --upgrade --no-index --find-links="%s" %s'
                     % (
-                        version_info.version,
                         version_info.version_major,
                         install_tempdir,
                         module_to_dl,

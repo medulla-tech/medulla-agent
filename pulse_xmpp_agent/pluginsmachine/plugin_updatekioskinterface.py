@@ -22,7 +22,7 @@ KIOSKINTERFACEVERSION = "2.1.7"
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.17", "NAME": "updatekioskinterface", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.18", "NAME": "updatekioskinterface", "TYPE": "machine"}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -121,9 +121,9 @@ def updatekioskinterface(xmppobject, installed_version):
         ).downloadurl()
         if result:
             cmd = (
-                'C:\\Progra~1\\Python%s\\Scripts\\pip%s install --quiet --upgrade --no-index --find-links="%s" %s'
+                # python.exe -m pip: python.exe is signed, Scripts\\pip.exe is not
+                'C:\\Progra~1\\Python%s\\python.exe -m pip install --quiet --upgrade --no-index --find-links="%s" %s'
                 % (
-                    version_info.version_major,
                     version_info.version_major,
                     install_tempdir,
                     filename,

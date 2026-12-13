@@ -397,7 +397,7 @@ Section "!${PRODUCT_NAME}" sec_app
     RMDir /r "$INSTDIR\var\tmp\packages"
 
   ; Install of Medulla agent
-  StrCpy $0 `$PROGRAMFILES64\Python3\Scripts\pip3 install --quiet --upgrade --no-index --find-links="$INSTDIR\tmp" ${WHEEL_FILENAME}`
+  StrCpy $0 `$PROGRAMFILES64\Python3\python.exe -m pip install --quiet --upgrade --no-index --find-links="$INSTDIR\tmp" ${WHEEL_FILENAME}`
   ${LogString} "Running $0"
   nsExec::ExecToLog $0
   Pop $1 # return value/error/timeout
@@ -412,7 +412,7 @@ Section "!${PRODUCT_NAME}" sec_app
   ${EndIf}
 
   ; Install of Medulla agent
-  StrCpy $0 `$PROGRAMFILES64\Python3\Scripts\pip3 install --quiet --upgrade --no-index --find-links="$INSTDIR\tmp" ${PULSE_AGENT_FILENAME} ${AGENT_PLUGINS_FILENAME}`
+  StrCpy $0 `$PROGRAMFILES64\Python3\python.exe -m pip install --quiet --upgrade --no-index --find-links="$INSTDIR\tmp" ${PULSE_AGENT_FILENAME} ${AGENT_PLUGINS_FILENAME}`
   ${LogString} "Running $0"
   nsExec::ExecToLog $0
   Pop $1 # return value/error/timeout
@@ -429,7 +429,7 @@ Section "!${PRODUCT_NAME}" sec_app
   Call RestoreAgentState
 
   ; Install of Kiosk
-  StrCpy $0 `$PROGRAMFILES64\Python3\Scripts\pip3 install --quiet --upgrade --no-index --find-links="$INSTDIR\tmp" ${KIOSK_FILENAME}`
+  StrCpy $0 `$PROGRAMFILES64\Python3\python.exe -m pip install --quiet --upgrade --no-index --find-links="$INSTDIR\tmp" ${KIOSK_FILENAME}`
   ${LogString} "Running $0"
   nsExec::ExecToLog $0
   Pop $1 # return value/error/timeout
