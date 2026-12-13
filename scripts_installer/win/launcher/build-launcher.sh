@@ -31,7 +31,7 @@ build() { # $1 nom, $2 options ressource+compilation, $3 options compilation seu
         -i "$HERE/medulla-launcher.rc" -o "$BUILD/$name.res"
     # shellcheck disable=SC2086
     "$CC" "${CFLAGS[@]}" $defs $ldextra -o "$OUT/$name.exe" \
-        "$HERE/medulla-launcher.c" "$BUILD/$name.res"
+        "$HERE/medulla-launcher.c" "$BUILD/$name.res" -ladvapi32
 }
 
 build medulla "" ""

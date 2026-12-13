@@ -620,6 +620,19 @@ Section "!${PRODUCT_NAME}" sec_app
     Quit
   ${EndIf}
 
+  ; Hôte du service : medulla.exe --service (lanceur natif signé) à la place
+  ; de pythonservice.exe (pywin32, non signé). pulse-service.py reste le
+  ; repli : sans lanceur natif, le service garde pythonservice.exe.
+  !if /FileExists "launcher/medulla.exe"
+    ${If} ${FileExists} "$PROGRAMFILES64\Python3\medulla.exe"
+      StrCpy $0 `sc config medullaagent binPath= "\"$PROGRAMFILES64\Python3\medulla.exe\" --service medullaagent"`
+      ${LogString} "Running $0"
+      nsExec::ExecToLog $0
+      Pop $1 # return value/error/timeout
+      ${LogString} "Return code was: $1"
+    ${EndIf}
+  !endif
+
   StrCpy $0 `$PROGRAMFILES64\Python3\python.exe "$INSTDIR\bin\${PULSE_SERVICE_FILENAME}" restart`
   ${LogString} "Running $0"
   nsExec::ExecToLog $0
