@@ -53,6 +53,7 @@ from lib.agentconffile import (
     rotation_file,
 )
 from lib.utils import (
+    get_asyncio_loop,
     getIpXmppInterface,
     subnetnetwork,
     check_exist_ip_port,
@@ -731,7 +732,7 @@ class MUCBot(ClientXMPP):
             self.config.confport,
             data,
         )
-        loop1 = asyncio.get_event_loop()
+        loop1 = get_asyncio_loop()
         loop1.stop()
 
     def handle_disconnected(self, data):
@@ -742,7 +743,7 @@ class MUCBot(ClientXMPP):
             data: The event data.
         """
         logger.debug("Disconnected from the configuration server")
-        loop1 = asyncio.get_event_loop()
+        loop1 = get_asyncio_loop()
         loop1.stop()
 
     def handle_connected(self, data):
@@ -1077,16 +1078,21 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
                 logger.exception(
                     "The XMPP loop of the configurator stopped on an error"
                 )
-            finally:
-                if host_unknown == False:
-                    namefilebool = os.path.join(
-                        os.path.dirname(os.path.realpath(__file__)), "BOOLCONNECTOR"
-                    )
-                    fichier = open(namefilebool, "w")
-                    fichier.close()
-                    # xmpp.loop.close()
-                    logger.debug("Configurator finished, %s written", namefilebool)
-                    break  # Quitte la boucle sans executer le while/else d'erreur relay.
+            except Exception:
+                # Same behaviour as before (break inside finally, refused by
+                # Python 3.14): the error is absorbed when the host is known.
+                if host_unknown:
+                    raise
+                logger.exception("The configurator stopped on an error")
+            if host_unknown == False:
+                namefilebool = os.path.join(
+                    os.path.dirname(os.path.realpath(__file__)), "BOOLCONNECTOR"
+                )
+                fichier = open(namefilebool, "w")
+                fichier.close()
+                # xmpp.loop.close()
+                logger.debug("Configurator finished, %s written", namefilebool)
+                break  # Quitte la boucle sans executer le while/else d'erreur relay.
     else:
         logger.error(
             "No configuration after %d attempts (agent type %s): either the "

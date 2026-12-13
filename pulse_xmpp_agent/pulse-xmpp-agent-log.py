@@ -28,7 +28,6 @@ import re
 from sqlalchemy.orm import declarative_base
 from lib.logcolor import add_coloring_to_emit_ansi
 from lib.xmpp_compat import connect as connect_xmpp
-import importlib
 
 logger = logging.getLogger()
 Base = declarative_base()
@@ -226,10 +225,7 @@ def md5(fname):
     return hash.hexdigest()
 
 
-if sys.version_info < (3, 0):
-    importlib.reload(sys)
-    sys.setdefaultencoding("utf8")
-else:
+if True:  # Python 3 uniquement
     raw_input = input
 
 

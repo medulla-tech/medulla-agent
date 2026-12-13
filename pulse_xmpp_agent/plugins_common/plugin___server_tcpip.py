@@ -306,7 +306,7 @@ async def handle_client(client, xmppobject):
     Returns:
         None
     """
-    loop = asyncio.get_event_loop()  # Get the current event loop
+    loop = asyncio.get_running_loop()  # Get the current event loop
     request = None  # Initialize the request variable
 
     try:
@@ -590,7 +590,7 @@ async def run_server(xmppobject):
     server.setblocking(False)
 
     # Get the current event loop
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
 
     # Server loop: accept and handle incoming connections
     while True:

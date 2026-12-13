@@ -28,7 +28,7 @@ import time
 import traceback
 import urllib.request as urllib2
 from configparser import ConfigParser
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pprint import pprint
 from xml.dom.minidom import parseString
 
@@ -946,6 +946,26 @@ def loadModule(filename):
     return module
 
 
+def get_asyncio_loop():
+    """
+    Boucle asyncio courante, compatible avec toutes les versions de Python 3.
+
+    asyncio.get_event_loop() lève une erreur depuis Python 3.14 quand aucune
+    boucle n'est définie ; on crée alors la boucle comme le faisaient les
+    versions précédentes.
+    """
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    try:
+        return asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        return loop
+
+
 def call_plugin_separate(name, *args, **kwargs):
     """
     Exécute un plugin spécifié de manière sécurisée et dans un thread séparé.
@@ -980,7 +1000,7 @@ def call_plugin_separate(name, *args, **kwargs):
                     )
                     return
                 # add compteur appel plugins
-                loop = asyncio.get_event_loop()
+                loop = get_asyncio_loop()
                 count = 0
                 try:
                     count = getattr(args[0], f"num_call{args[1]}")
@@ -2723,7 +2743,9 @@ def utc2local(utc):
         datetime in local timezone
     """
     epoch = time.mktime(utc.timetuple())
-    offset = datetime.fromtimestamp(epoch) - datetime.utcfromtimestamp(epoch)
+    offset = datetime.fromtimestamp(epoch) - datetime.fromtimestamp(
+        epoch, timezone.utc
+    ).replace(tzinfo=None)
     return utc + offset
 
 
@@ -4832,8 +4854,7 @@ def base64strencode(data):
             result = result.decode()
     except Exception as e:
         logger.error("Failed to encode data to base64: %s", e)
-    finally:
-        return result
+    return result
 
 
 class Singleton:
@@ -5154,7 +5175,7 @@ def send_data_tcp(datastrdata, hostaddress="127.0.0.1", port=8766):
         data = None
     finally:
         sock.close()
-        return data
+    return data
 
 
 class kb_catalogue:

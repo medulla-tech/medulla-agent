@@ -38,11 +38,11 @@ def xml_fix(xml):
                             #  to: Update (KB960043)
                             # Also handle KB1234v5 or KB1234-v5 naming scheme
                             if re.match(
-                                "^\{[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-[\dA-Fa-f]{4}-[\dA-Fa-f]{4}-[\dA-Fa-f]{12}\}\.KB[0-9]+(-?v[0-9]+)?$",
+                                "^\\{[\\dA-Fa-f]{8}-[\\dA-Fa-f]{4}-[\\dA-Fa-f]{4}-[\\dA-Fa-f]{4}-[\\dA-Fa-f]{12}\\}\\.KB[0-9]+(-?v[0-9]+)?$",
                                 subelem3.text,
                             ):
                                 subelem3.text = re.sub(
-                                    "\{[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-[\dA-Fa-f]{4}-[\dA-Fa-f]{4}-[\dA-Fa-f]{12}\}\.",
+                                    "\\{[\\dA-Fa-f]{8}-[\\dA-Fa-f]{4}-[\\dA-Fa-f]{4}-[\\dA-Fa-f]{4}-[\\dA-Fa-f]{12}\\}\\.",
                                     "Update (",
                                     subelem3.text,
                                 )

@@ -334,7 +334,7 @@ class base_folder:
         It cleans/removes folders from the agent installation.
         The folders to be removed are:
                   - cycle
-                  - lib\INFOSTMP
+                  - lib\\INFOSTMP
                   - sessionsmachine
                   - INFOSTMP
         If the folders does not exist, we create them.

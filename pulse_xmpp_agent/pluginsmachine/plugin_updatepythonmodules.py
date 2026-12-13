@@ -59,7 +59,7 @@ def updatepythonmodules(xmppobject, installed_version):
             ).downloadurl()
             if result:
                 cmd = (
-                    'C:\\Program\ Files\\Python%s\\Scripts\\pip%s install --quiet --upgrade --no-index --find-links="%s" %s'
+                    'C:\\Program\\ Files\\Python%s\\Scripts\\pip%s install --quiet --upgrade --no-index --find-links="%s" %s'
                     % (
                         version_info.version,
                         version_info.version_major,

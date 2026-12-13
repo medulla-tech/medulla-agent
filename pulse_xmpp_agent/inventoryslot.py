@@ -17,13 +17,9 @@ import time
 import urllib.request
 import signal
 from threading import Thread
-import importlib
 
 logger = logging.getLogger()
-if sys.version_info < (3, 0):
-    importlib.reload(sys)
-    sys.setdefaultencoding("utf8")
-else:
+if True:  # Python 3 uniquement
     raw_input = input
 maxthread = 0
 nbthread = 0

@@ -68,6 +68,7 @@ from lib.networkinfo import (
 from lib.reverseport import reverse_port_ssh
 from lib.update_remote_agent import Update_Remote_Agent
 from lib.utils import (
+    get_asyncio_loop,
     DateTimebytesEncoderjson,
     Env,
     NetworkInfoxmpp,
@@ -1291,7 +1292,7 @@ class MUCBot(ClientXMPP):
             self.disconnect(delay)
         else:
             self.disconnect()
-        loop1 = asyncio.get_event_loop()
+        loop1 = get_asyncio_loop()
         loop1.stop()
 
     def quit_application(self, wait=2):
@@ -1342,7 +1343,7 @@ class MUCBot(ClientXMPP):
         with terminate_lock:
             self.shared_dict["terminate"] = True
         self.startdata = -1
-        loop1 = asyncio.get_event_loop()
+        loop1 = get_asyncio_loop()
         loop1.stop()
 
     async def register(self, iq):
@@ -4266,7 +4267,7 @@ class process_xmpp_agent:
                     "Connection to relay %s:%s failed", tg.Server, tg.Port
                 )
             try:
-                loop = asyncio.get_event_loop()
+                loop = get_asyncio_loop()
                 loop.run_forever()
             except Exception:
                 self.logger.exception("Agent event loop failed")
