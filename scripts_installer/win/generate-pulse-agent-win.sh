@@ -45,8 +45,10 @@ KIOSK_VERSION="2.1.7"
 PULSE_AGENT_FILENAME="pulse-xmpp-agent-${AGENT_VERSION}.tar.gz"
 AGENT_PLUGINS_FILENAME="pulse-machine-plugins-${AGENT_VERSION}.tar.gz"
 KIOSK_FILENAME="kiosk-interface-${KIOSK_VERSION}.tar.gz"
-PYTHON64_FILENAME="python-3.11.9-amd64.exe"
-PYTHON_VERSION="3.11.9"
+PYTHON64_FILENAME="python-3.14.10-amd64.exe"
+PYTHON_VERSION="3.14.10"
+# Version mineure : son changement déclenche la migration de Python sur les postes
+PYTHON_MINOR="${PYTHON_VERSION%.*}"
 LIBCURL_DL_FILENAME="libcurl4-8.0.1-1.tar.xz"
 LIBCURL_FILENAME="cygcurl-4.dll"
 PY_MODULES_64_FILENAMES="cheroot-9.0.0-py2.py3-none-any.whl \
@@ -58,12 +60,12 @@ pytz-2023.3-py2.py3-none-any.whl \
 PyQt6-6.6.1-cp38-abi3-win_amd64.whl  \
 croniter-1.3.14-py2.py3-none-any.whl \
 pathlib-1.0.1-py3-none-any.whl \
-pywin32-306-cp311-cp311-win_amd64.whl \
+pywin32-311-cp314-cp314-win_amd64.whl \
 PyQt6_Qt6-6.6.1-py3-none-win_amd64.whl \
 cryptography-41.0.2-cp37-abi3-win_amd64.whl \
 ply-3.11-py2.py3-none-any.whl \
 repoze.lru-0.7-py3-none-any.whl \
-PyQt6_sip-13.6.0-cp311-cp311-win_amd64.whl \
+pyqt6_sip-13.10.2-cp314-cp314-win_amd64.whl \
 ecdsa-0.18.0-py2.py3-none-any.whl \
 portend-3.1.0-py3-none-any.whl \
 requests-2.28.2-py3-none-any.whl \
@@ -81,7 +83,7 @@ pyasn1_modules-0.3.0-py2.py3-none-any.whl \
 six-1.16.0-py2.py3-none-any.whl \
 aiodns-3.0.0-py3-none-any.whl \
 jaraco.collections-4.1.0-py3-none-any.whl \
-pycares-4.3.0-cp311-cp311-win_amd64.whl \
+pycares-4.11.0-cp314-cp314-win_amd64.whl \
 slixmpp-1.8.5.tar.gz \
 autocommand-2.2.2-py3-none-any.whl \
 jaraco.context-4.3.0-py3-none-any.whl \
@@ -92,25 +94,26 @@ pycryptodome-3.18.0-cp35-abi3-win_amd64.whl \
 tempora-5.2.2-py3-none-any.whl \
 certifi-2022.12.7-py3-none-any.whl \
 jaraco.text-3.11.1-py3-none-any.whl \
-pycurl-7.45.1-cp311-cp311-win_amd64.whl \
+pycurl-7.45.7-cp314-cp314-win_amd64.whl \
 toml-0.10.2-py2.py3-none-any.whl \
-cffi-1.15.1-cp311-cp311-win_amd64.whl \
-lxml-4.9.2-cp311-cp311-win_amd64.whl \
-pydantic-1.10.7-cp311-cp311-win_amd64.whl \
+cffi-2.0.0-cp314-cp314-win_amd64.whl \
+lxml-6.0.1-cp314-cp314-win_amd64.whl \
+pydantic-1.10.25-cp314-cp314-win_amd64.whl \
 typing_extensions-4.5.0-py3-none-any.whl \
 chardet-5.1.0-py3-none-any.whl \
 more_itertools-9.1.0-py3-none-any.whl \
 pyparsing-3.0.9-py3-none-any.whl \
 urllib3-1.26.15-py2.py3-none-any.whl \
-charset_normalizer-3.1.0-cp311-cp311-win_amd64.whl \
-netifaces_plus-0.12.4-cp311-cp311-win_amd64.whl \
+charset_normalizer-3.4.3-cp314-cp314-win_amd64.whl \
+netifaces_plus-0.12.5-cp314-cp314-win_amd64.whl \
 zc.lockfile-3.0.post1-py3-none-any.whl \
 pypiwin32-223-py3-none-any.whl \
-PyYAML-6.0.1-cp311-cp311-win_amd64.whl \
-lmdb-1.4.1-cp311-cp311-win_amd64.whl \
+pyyaml-6.0.3-cp314-cp314-win_amd64.whl \
+lmdb-1.7.5-cp314-cp314-win_amd64.whl \
 netaddr-0.8.0-py2.py3-none-any.whl \
 packaging-24.1-py3-none-any.whl \
-pillow-10.4.0-cp311-cp311-win_amd64.whl \
+setuptools-84.2.1-py3-none-any.whl \
+pillow-11.3.0-cp314-cp314-win_amd64.whl \
 "
 WHEEL_FILENAME="wheel-0.42.0-py3-none-any.whl"
 PULSE_AGENT_MODULE="pulse_xmpp_agent"
@@ -400,6 +403,7 @@ update_nsi_script() {
 		-e "s/@@DOWNLOADS_DIR@@/${DOWNLOADS_DIR}/" \
 		-e "s/@@PYTHON64_FILENAME@@/${PYTHON64_FILENAME}/" \
 		-e "s/@@PYTHON_VERSION@@/${PYTHON_VERSION}/" \
+		-e "s/@@PYTHON_MINOR@@/${PYTHON_MINOR}/" \
 		-e "s/@@FULL_OR_DL_PYTHON64@@/${FULL_OR_DL_PYTHON64}/" \
 		-e "s/@@LIBCURL_FILENAME@@/${LIBCURL_FILENAME}/" \
         -e "s/@@FULL_OR_DL_LIBCURL@@/${FULL_OR_DL_LIBCURL}/" \
