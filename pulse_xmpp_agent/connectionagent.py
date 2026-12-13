@@ -1034,6 +1034,9 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
                 ip_server,
                 tg.confport,
             )
+            # slixmpp 1.8 reads the asyncio loop when it is created: since
+            # Python 3.14 the loop must exist beforehand (no implicit creation).
+            get_asyncio_loop()
             xmpp = MUCBot(tg)
             xmpp.register_plugin("xep_0030")  # Service Discovery
             xmpp.register_plugin("xep_0045")  # Multi-User Chat

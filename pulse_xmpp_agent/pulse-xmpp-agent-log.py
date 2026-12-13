@@ -21,7 +21,7 @@ from sqlalchemy import create_engine
 from sqlalchemy import text
 from sqlalchemy import Column, String, Integer, DateTime, Text
 from optparse import OptionParser
-from lib.utils import StreamToLogger
+from lib.utils import StreamToLogger, get_asyncio_loop
 
 import copy
 
@@ -603,6 +603,9 @@ def doTask(opts, conf):
             filename="/var/log/pulse/xmpp-agent-log.log",
             filemode="a",
         )
+    # slixmpp 1.8 lit la boucle asyncio dès sa création : depuis Python 3.14,
+    # elle doit exister avant (plus de création implicite).
+    get_asyncio_loop()
     xmpp = MUCBot(conf)
     xmpp.register_plugin("xep_0030")  # Service Discovery
     xmpp.register_plugin("xep_0045")  # Multi-User Chat

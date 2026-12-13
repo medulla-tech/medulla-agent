@@ -4220,6 +4220,9 @@ class process_xmpp_agent:
         while True:
             tg = tgconf(optstypemachine)
             self.logger.debug("Connecting to relay %s:%s", tg.Server, int(tg.Port))
+            # slixmpp 1.8 reads the asyncio loop when it is created: since
+            # Python 3.14 the loop must exist beforehand (no implicit creation).
+            get_asyncio_loop()
             xmpp = MUCBot(
                 tg,
                 queue_recv_tcp_to_xmpp,
