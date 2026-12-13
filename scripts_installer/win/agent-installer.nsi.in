@@ -211,7 +211,7 @@ Section "Python" sec_py
 
   ; Install Python
   InstallPython:
-  StrCpy $0 `"$INSTDIR\tmp\$PYTHON_FILENAME" /quiet InstallAllUsers=1 Include_pip=0 TargetDir="c:\Program Files\Python3"`
+  StrCpy $0 `"$INSTDIR\tmp\$PYTHON_FILENAME" /quiet InstallAllUsers=1 Include_pip=0 Include_tcltk=0 Include_test=0 Include_doc=0 Include_dev=0 Shortcuts=0 AssociateFiles=0 TargetDir="c:\Program Files\Python3"`
   ${LogString} "Running $0"
   nsExec::ExecToLog $0
   Pop $1 # return value/error/timeout
@@ -243,7 +243,7 @@ Section "Python" sec_py
   ${LogString} "Return code was: $1"
   ${IfNot} $1 == 0
     ${LogString} "ensurepip failed. Repairing Python in place to restore pip, avoid removing Python, and prevent an endless reinstall loop."
-    StrCpy $0 `"$INSTDIR\tmp\$PYTHON_FILENAME" /repair /quiet InstallAllUsers=1 Include_pip=0 TargetDir="c:\Program Files\Python3"`
+    StrCpy $0 `"$INSTDIR\tmp\$PYTHON_FILENAME" /repair /quiet InstallAllUsers=1 Include_pip=0 Include_tcltk=0 Include_test=0 Include_doc=0 Include_dev=0 Shortcuts=0 AssociateFiles=0 TargetDir="c:\Program Files\Python3"`
     ${LogString} "Running $0"
     nsExec::ExecToLog $0
     Pop $1 # return value/error/timeout
@@ -442,6 +442,16 @@ Section "!${PRODUCT_NAME}" sec_app
     SetErrorLevel 128
     Quit
   ${EndIf}
+
+  ; Fichiers inutiles à l'agent, non signés : signalés par les EDR (règle
+  ; « exécutables peu répandus »). Les lanceurs Scripts\*.exe sont générés
+  ; par pip sur chaque poste ; l'agent appelle python.exe -m pip.
+  Delete "$PROGRAMFILES64\Python3\Scripts\*.exe"
+  RMDir /r "$PROGRAMFILES64\Python3\Lib\site-packages\pythonwin"
+  RMDir /r "$PROGRAMFILES64\Python3\Lib\site-packages\isapi"
+  Delete "$PROGRAMFILES64\Python3\Lib\site-packages\win32\perfmondata.dll"
+  ; Reste de l'explorateur de fichiers retiré
+  Delete "$INSTDIR\bin\pulse-filetree-generator.exe"
 
   ; Copy of agent config file
   ClearErrors
