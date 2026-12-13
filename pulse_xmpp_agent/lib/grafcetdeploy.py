@@ -38,6 +38,8 @@ import time
 import copy
 import shlex
 import psutil
+from lib import winsession
+from lib.winsession import SessionCommand
 from .agentconffile import pulseTempDir
 
 if sys.platform.startswith("win"):
@@ -3345,7 +3347,11 @@ class grafcet:
             self.sessionid,
             self.workingstep["step"],
         )
-        re = shellcommandtimeout(command, 60).run()
+        re = (
+            command.run(60)
+            if isinstance(command, SessionCommand)
+            else shellcommandtimeout(command, 60).run()
+        )
         self.steplog()
         result = [x.strip("\n") for x in re["result"] if x != ""]
         self.__affiche_message(
@@ -3786,22 +3792,24 @@ class grafcet:
             elif sys.platform.startswith("win"):
                 # self.objectxmpp.userconnected=None
                 # self.objectxmpp.statusconnected=None
-                # START query user /MIN /B
-                # command = """C:\\progra~1\\Medulla\\bin\\paexec.exe -accepteula -s -i 1 """\
-                command = (
-                    """C:\\progra~1\\Medulla\\bin\\paexec.exe -accepteula -s -i %s """
-                    """C:\\progra~1\\Python3\\pythonw "%s" """
-                    """-M "%s"  -B"%s" -t %s -Y "%s" -S%s -s%s -c"""
-                    % (
-                        self.userid,
+                # PAExec supprimé (détecté par les EDR) : lancement natif
+                # dans la session utilisateur via lib/winsession.py
+                command = SessionCommand(
+                    [
+                        winsession.gui_python(),
                         self.__notification_script__(),
-                        self.workingstep["message"],
-                        self.workingstep["titlemessage"],
-                        self.workingstep["timeout"],
-                        self.workingstep["textbuttonyes"],
-                        int(self.workingstep["sizeheader"]),
-                        int(self.workingstep["sizemessage"]),
-                    )
+                        "-M", self.workingstep["message"],
+                        "-B%s" % self.workingstep["titlemessage"],
+                        "-t", self.workingstep["timeout"],
+                        "-Y", self.workingstep["textbuttonyes"],
+                        "-S%s" % int(self.workingstep["sizeheader"]),
+                        "-s%s" % int(self.workingstep["sizemessage"]),
+                        "-c",
+                    ],
+                    session_id=self.userid,
+                    # Fenêtre ouverte avec le compte de l'utilisateur, comme sous
+                    # Linux (runuser) : jamais d'interface SYSTEM sur son bureau.
+                    as_user=True,
                 )
                 self.__log_user_notification__()
             else:
@@ -3817,7 +3825,11 @@ class grafcet:
                 )
 
             if command:
-                re = shellcommandtimeout(command, 600).run()
+                re = (
+                    command.run(600)
+                    if isinstance(command, SessionCommand)
+                    else shellcommandtimeout(command, 600).run()
+                )
                 self.steplog()
                 logger.debug(
                     "Deployment %s step %s notification closed with code %s",
@@ -3924,20 +3936,24 @@ class grafcet:
                 )
                 self.__log_user_notification__()
             elif sys.platform.startswith("win"):
-                command = (
-                    """C:\\progra~1\\Medulla\\bin\\paexec.exe -accepteula -s -i %s """
-                    """C:\\progra~1\\Python3\\pythonw "%s" -M "%s" -B"%s" -t%s -Y "%s" -N "%s" -S%s -s%s -c"""
-                    % (
-                        self.userid,
+                # PAExec supprimé (détecté par les EDR)
+                command = SessionCommand(
+                    [
+                        winsession.gui_python(),
                         self.__notification_script__(),
-                        self.workingstep["message"],
-                        self.workingstep["titlemessage"],
-                        self.workingstep["timeout"],
-                        self.workingstep["textbuttonyes"],
-                        self.workingstep["textbuttonno"],
-                        int(self.workingstep["sizeheader"]),
-                        int(self.workingstep["sizemessage"]),
-                    )
+                        "-M", self.workingstep["message"],
+                        "-B%s" % self.workingstep["titlemessage"],
+                        "-t%s" % self.workingstep["timeout"],
+                        "-Y", self.workingstep["textbuttonyes"],
+                        "-N", self.workingstep["textbuttonno"],
+                        "-S%s" % int(self.workingstep["sizeheader"]),
+                        "-s%s" % int(self.workingstep["sizemessage"]),
+                        "-c",
+                    ],
+                    session_id=self.userid,
+                    # Fenêtre ouverte avec le compte de l'utilisateur, comme sous
+                    # Linux (runuser) : jamais d'interface SYSTEM sur son bureau.
+                    as_user=True,
                 )
                 self.__log_user_notification__()
             else:
@@ -3962,7 +3978,11 @@ class grafcet:
                     self.__Etape_Next_in__()
                 return True
             if command:
-                re = shellcommandtimeout(command, 600).run()
+                re = (
+                    command.run(600)
+                    if isinstance(command, SessionCommand)
+                    else shellcommandtimeout(command, 600).run()
+                )
                 self.steplog()
                 logger.debug(
                     "Deployment %s step %s question closed with code %s, %s",
@@ -4164,20 +4184,24 @@ class grafcet:
                 )
                 self.__log_user_notification__()
             elif sys.platform.startswith("win"):
-                command = (
-                    """C:\\progra~1\\Medulla\\bin\\paexec.exe -accepteula -s -i %s """
-                    """C:\\progra~1\\Python3\\pythonw "%s" -M "%s" -B"%s" -t %s -Y "%s" -N "%s" -S%s -s%s -c"""
-                    % (
-                        self.userid,
+                # PAExec supprimé (détecté par les EDR)
+                command = SessionCommand(
+                    [
+                        winsession.gui_python(),
                         self.__notification_script__(),
-                        self.workingstep["message"],
-                        self.workingstep["titlemessage"],
-                        self.workingstep["timeout"],
-                        self.workingstep["textbuttonyes"],
-                        self.workingstep["textbuttonno"],
-                        self.workingstep["sizeheader"],
-                        self.workingstep["sizemessage"],
-                    )
+                        "-M", self.workingstep["message"],
+                        "-B%s" % self.workingstep["titlemessage"],
+                        "-t", self.workingstep["timeout"],
+                        "-Y", self.workingstep["textbuttonyes"],
+                        "-N", self.workingstep["textbuttonno"],
+                        "-S%s" % self.workingstep["sizeheader"],
+                        "-s%s" % self.workingstep["sizemessage"],
+                        "-c",
+                    ],
+                    session_id=self.userid,
+                    # Fenêtre ouverte avec le compte de l'utilisateur, comme sous
+                    # Linux (runuser) : jamais d'interface SYSTEM sur son bureau.
+                    as_user=True,
                 )
 
                 self.__log_user_notification__()
@@ -4203,7 +4227,11 @@ class grafcet:
                     self.__Etape_Next_in__()
                 return True
             if command:
-                re = shellcommandtimeout(command, 1000).run()
+                re = (
+                    command.run(1000)
+                    if isinstance(command, SessionCommand)
+                    else shellcommandtimeout(command, 1000).run()
+                )
                 self.steplog()
                 logger.debug(
                     "Deployment %s step %s question closed with code %s, %s",

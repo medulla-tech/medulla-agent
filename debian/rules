@@ -1,4 +1,5 @@
 #!/usr/bin/make -f
+include /usr/share/dpkg/pkg-info.mk
 
 # Stolen from cdbs, we need this.
 DEB_VERSION := $(shell dpkg-parsechangelog | egrep '^Version:' | cut -f 2 -d ' ')
@@ -177,6 +178,13 @@ override_dh_auto_install:
 	cp scripts_installer/win/networkevents.py $(CURDIR)/debian/tmp/var/lib/pulse2/clients/win/
 	cp scripts_installer/win/powershell-policy-remotesigned.pol $(CURDIR)/debian/tmp/var/lib/pulse2/clients/win/
 	cp scripts_installer/win/uninstall-medulla-agent-windows.ps1 $(CURDIR)/debian/tmp/var/lib/pulse2/clients/win/
+	# Lanceur natif medulla.exe / medullaw.exe (remplace la copie renommée de python.exe)
+	scripts_installer/win/launcher/build-launcher.sh $(DEB_VERSION_UPSTREAM) $(CURDIR)/debian/tmp/var/lib/pulse2/clients/win/launcher
+	# Signature Authenticode NATSU SAS : effective seulement sur la machine de
+	# construction officielle (CODESIGN_CONF présent), sans effet ailleurs.
+	scripts_installer/win/codesign.sh \
+		$(CURDIR)/debian/tmp/var/lib/pulse2/clients/win/launcher/medulla.exe \
+		$(CURDIR)/debian/tmp/var/lib/pulse2/clients/win/launcher/medullaw.exe
 	cp contrib/images/* $(CURDIR)/debian/tmp/var/lib/pulse2/clients/win/
 	mkdir -p $(CURDIR)/debian/tmp/var/lib/pulse2/xml_fix
 	cp -frv contrib/inventory/xml-fix/* $(CURDIR)/debian/tmp/var/lib/pulse2/xml_fix/

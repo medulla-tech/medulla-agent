@@ -485,6 +485,18 @@ Section "!${PRODUCT_NAME}" sec_app
   ; Create log folder to hold agent logs
   CreateDirectory $INSTDIR\var\log
 
+  ; Lanceur natif signé (medulla.exe / medullaw.exe) : remplace l'ancienne
+  ; copie renommée de python.exe. Il doit être à côté de la DLL Python.
+  !if /FileExists "launcher/medulla.exe"
+    SetOutPath "$PROGRAMFILES64\Python3"
+    ; "try" : si un fichier est verrouillé (kiosk ouvert), on ne bloque pas
+    ; l'installation ; pulse-service.py retombe alors sur python.exe.
+    SetOverwrite try
+    File "launcher/medulla.exe"
+    File "launcher/medullaw.exe"
+    SetOverwrite on
+  !endif
+
   ; Create Medulla service
   SetOutPath "$INSTDIR\bin"
   File "${PULSE_SERVICE_FILENAME}"
@@ -642,6 +654,9 @@ Section "Uninstall"
   nsExec::ExecToLog $0
 
   RMDir /r /REBOOTOK "$INSTDIR"
+  ; Lanceurs Medulla installés à côté de Python
+  Delete /REBOOTOK "$PROGRAMFILES64\Python3\medulla.exe"
+  Delete /REBOOTOK "$PROGRAMFILES64\Python3\medullaw.exe"
 
   DeleteRegKey HKLM "${PRODUCT_UNINST_KEY}"
   DeleteRegKey HKLM "${PRODUCT_DEPS_UNINST_KEY}"

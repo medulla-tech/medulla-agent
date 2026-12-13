@@ -25,13 +25,22 @@ REGKEY = "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\%s" % A
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.56", "NAME": "updatepaexec", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
+plugin = {"VERSION": "1.60", "NAME": "updatepaexec", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level
 def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
+        return
+    # From 1.60 the agent opens its windows without PAExec (lib/winsession.py).
+    # Plugins and agent code are not updated at the same time: as long as the
+    # agent code on this machine has no winsession, it still needs PAExec.
+    if agent_without_paexec():
+        try:
+            remove_paexec()
+        except Exception:
+            logger.exception("%s cleanup failed", APPNAME)
         return
     try:
         check_if_binary_ok()
@@ -41,6 +50,32 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             updateapp(xmppobject, installed_version)
     except Exception:
         logger.exception("%s update failed", APPNAME)
+
+
+def agent_without_paexec():
+    """True when the agent code of this machine no longer uses PAExec."""
+    return os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(utils.__file__)), "winsession.py"))
+
+
+def remove_paexec():
+    """Remove paexec.exe and its uninstall keys, no longer used."""
+    import winreg
+
+    exe = os.path.join(medullaPath(), "bin", "paexec.exe")
+    if os.path.isfile(exe):
+        try:
+            os.remove(exe)
+            logger.info("%s removed, no longer used", exe)
+        except OSError as e:
+            logger.warning("cannot remove %s: %s" % (exe, e))
+    for name in (APPNAME, "PAExec"):
+        key = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%s" % name
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                winreg.DeleteKeyEx(winreg.HKEY_LOCAL_MACHINE, key, view, 0)
+                logger.info("registry key %s removed" % name)
+            except FileNotFoundError:
+                pass
 
 
 def check_if_binary_ok():

@@ -9,6 +9,7 @@ import servicemanager
 import subprocess
 import sys
 import win32evtlogutil
+import win32api
 import os
 
 import shutil
@@ -36,18 +37,41 @@ AGENT_LAUNCHER = os.path.join(
     AGENT_DIR, "launcher.py"
 )
 
-def sync_medulla_exe():
+def is_medulla_launcher(path):
     """
-    Synchronise medulla.exe avec python.exe.
-    Cette fonction est volontairement non bloquante pour le service.
+    Vrai si path est le lanceur natif Medulla (OriginalFilename = medulla.exe),
+    faux pour l'ancienne copie renommée de python.exe (OriginalFilename = python.exe).
     """
-    os.makedirs(MEDULLA_BIN, exist_ok=True)
+    try:
+        lang, codepage = win32api.GetFileVersionInfo(path, "\\VarFileInfo\\Translation")[0]
+        original = win32api.GetFileVersionInfo(
+            path, "\\StringFileInfo\\%04X%04X\\OriginalFilename" % (lang, codepage)
+        )
+        return str(original).lower() == os.path.basename(path).lower()
+    except Exception:
+        return False
 
-    if (
-        not os.path.isfile(MEDULLA_EXE)
-        or os.path.getmtime(PYTHON_EXE) > os.path.getmtime(MEDULLA_EXE)
-    ):
-        shutil.copy2(PYTHON_EXE, MEDULLA_EXE)
+
+def agent_interpreter():
+    """
+    Exécutable utilisé pour lancer l'agent :
+      - medulla.exe s'il s'agit du lanceur natif signé NATSU SAS ;
+      - sinon python.exe (signé Python Software Foundation).
+
+    Une ancienne copie renommée de python.exe est supprimée : un binaire dont le
+    nom ne correspond pas à son nom d'origine est une règle de détection
+    standard des EDR (« binaire renommé »). Non bloquant pour le service.
+    """
+    if os.path.isfile(MEDULLA_EXE):
+        if is_medulla_launcher(MEDULLA_EXE):
+            return MEDULLA_EXE
+        try:
+            os.remove(MEDULLA_EXE)
+        except OSError:
+            # Encore verrouillée : nouvel essai au prochain démarrage
+            pass
+    return PYTHON_EXE
+
 
 def file_get_contents(
     filename, use_include_path=0, context=None, offset=-1, maxlen=-1, mode="b"
@@ -172,16 +196,20 @@ class medullaagent(win32serviceutil.ServiceFramework):
         self.log_message(f"Python agent_dir program :  {agent_launcher}")
         try:
 
-            sync_medulla_exe()
+            interpreter = agent_interpreter()
+            self.log_message(f"Agent interpreter: {interpreter}")
             # Start your external process here
             self.process = subprocess.Popen(
                 [
-                    MEDULLA_EXE,
+                    interpreter,
                     agent_launcher,
                     "-t",
                     "machine",
                 ],
-                shell=True,
+                # Pas de cmd.exe intermédiaire : la chaîne service -> cmd.exe -> exe
+                # est une règle EDR classique, et le PID suivi est le bon.
+                shell=False,
+                creationflags=subprocess.CREATE_NO_WINDOW,
             )
             self.log_message("lance process %s" % self.process.pid)
             self.pid = self.process.pid
@@ -204,7 +232,7 @@ class medullaagent(win32serviceutil.ServiceFramework):
 
 if __name__ == "__main__":
     if "install" in sys.argv:
-        sync_medulla_exe()
+        agent_interpreter()
     if len(sys.argv) == 1:
         servicemanager.Initialize()
         servicemanager.PrepareToHostSingle(medullaagent)
