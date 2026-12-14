@@ -85,6 +85,22 @@ def active_session_id():
     return None
 
 
+def active_session_user():
+    """(id de session, nom d'utilisateur) de la session interactive active,
+    ou (None, None). Une session déconnectée (fenêtre RDP fermée sans
+    déconnexion) n'est pas active : aucune fenêtre n'y serait visible."""
+    sid = active_session_id()
+    if sid is None:
+        return None, None
+    try:
+        user = win32ts.WTSQuerySessionInformation(
+            win32ts.WTS_CURRENT_SERVER_HANDLE, sid, win32ts.WTSUserName
+        )
+    except Exception:
+        user = None
+    return (sid, user) if user else (None, None)
+
+
 def _session_has_user(sid):
     try:
         return bool(

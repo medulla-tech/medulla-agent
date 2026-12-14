@@ -229,18 +229,17 @@ class grafcet:
             self.userstatus = None
             self.userconectdate = None
             self.userconecter = None
-            re = simplecommand("query user")
-            if len(re["result"]) >= 2:
-                userdata = [
-                    x.strip("> ") for x in re["result"][1].split(" ") if x != ""
-                ]
-                self.userconecter = userdata[0]
-                self.userid = userdata[2]
-                self.userstatus = userdata[3]
-                self.userconectdate = f"{userdata[5]} {userdata[6]}"
-                msg_user = f'[{self.data["name"]}]-[{self.data["stepcurrent"]}]: Currently connected user {self.userconecter} status [{self.userstatus}] from {self.userconectdate}'
+            # Session interactive active via l'API WTS : l'analyse du texte de
+            # "query user" se décale quand la session est déconnectée (pas de
+            # nom de session) et donnait un identifiant de session invalide.
+            session_id, user = winsession.active_session_user()
+            if session_id is not None:
+                self.userconecter = user
+                self.userid = session_id
+                self.userstatus = "Active"
+                msg_user = f'[{self.data["name"]}]-[{self.data["stepcurrent"]}]: Currently connected user {self.userconecter} in active session {self.userid}'
             else:
-                msg_user = f'[{self.data["name"]}]-[{self.data["stepcurrent"]}]: No user connected'
+                msg_user = f'[{self.data["name"]}]-[{self.data["stepcurrent"]}]: No active user session (the user is logged off or disconnected)'
             self.__affiche_message(msg_user, module="Deployment | Execution")
         except:
             logger.exception(
