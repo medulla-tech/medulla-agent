@@ -56,6 +56,14 @@ def _broadcast_v4(addr, netmask):
     return socket.inet_ntoa(((a | (~m & 0xFFFFFFFF)) & 0xFFFFFFFF).to_bytes(4, "big"))
 
 
+def _broadcast_v6(addr, prefix):
+    """Comme netifaces sous Windows : adresse | ~masque (sans le suffixe %scope)."""
+    prefix = max(0, min(128, int(prefix)))
+    a = int.from_bytes(socket.inet_pton(socket.AF_INET6, addr), "big")
+    hote = (1 << (128 - prefix)) - 1
+    return socket.inet_ntop(socket.AF_INET6, (a | hote).to_bytes(16, "big"))
+
+
 def _prefix_to_netmask_v6(prefix):
     prefix = max(0, min(128, int(prefix)))
     mask = ((1 << 128) - 1) ^ ((1 << (128 - prefix)) - 1) if prefix else 0
@@ -203,8 +211,19 @@ if sys.platform.startswith("win"):
                         {"addr": addr, "netmask": mask, "broadcast": _broadcast_v4(addr, mask)}
                     )
                 elif fam == AF_INET6:
+                    # Comme netifaces sous Windows : suffixe %scope pour les
+                    # adresses à portée limitée (fe80::...%13) et broadcast.
+                    raw6 = ctypes.cast(
+                        u.Address.lpSockaddr, ctypes.POINTER(ctypes.c_ubyte * 28)
+                    ).contents
+                    scope = int.from_bytes(bytes(raw6[24:28]), "little")
+                    suffix = "%%%d" % scope if scope else ""
                     info["inet6"].append(
-                        {"addr": addr, "netmask": _prefix_to_netmask_v6(u.OnLinkPrefixLength)}
+                        {
+                            "addr": addr + suffix,
+                            "netmask": _prefix_to_netmask_v6(u.OnLinkPrefixLength),
+                            "broadcast": _broadcast_v6(addr, u.OnLinkPrefixLength) + suffix,
+                        }
                     )
                 uni = u.Next
             gw = a.FirstGatewayAddress
@@ -224,9 +243,9 @@ if sys.platform.startswith("win"):
     def ifaddresses(name):
         for a in _adapters():
             if a["name"] == name:
-                res = {}
-                if a["mac"]:
-                    res[AF_LINK] = [{"addr": a["mac"]}]
+                # Comme netifaces sous Windows : AF_LINK toujours présent,
+                # adresse vide sans adresse physique (boucle locale).
+                res = {AF_LINK: [{"addr": a["mac"]}]}
                 if a["inet"]:
                     res[AF_INET] = a["inet"]
                 if a["inet6"]:

@@ -1075,6 +1075,14 @@ Function MigratePython
   ${If} ${FileExists} "$PROGRAMFILES64\Python3\python.exe"
     ${LogString} "Warning: $PROGRAMFILES64\Python3 could not be fully removed"
   ${EndIf}
+  ; DLL de l'ancienne version encore chargée par un processus : supprimée
+  ; dès que possible, au plus tard au redémarrage (3.11 -> python311.dll)
+  StrCpy $R8 $PYTHON_INSTALLED_MINOR 1
+  StrCpy $R9 $PYTHON_INSTALLED_MINOR "" 2
+  ${If} ${FileExists} "$PROGRAMFILES64\Python3\python$R8$R9.dll"
+    ${LogString} "Old python$R8$R9.dll still in use, removed at next reboot"
+    Delete /REBOOTOK "$PROGRAMFILES64\Python3\python$R8$R9.dll"
+  ${EndIf}
 FunctionEnd
 
 ; Cherche le désinstalleur silencieux de « Python <version mineure installée>.x »
