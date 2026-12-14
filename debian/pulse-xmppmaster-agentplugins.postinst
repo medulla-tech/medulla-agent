@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # Plugins retirés du dépôt (ils importent distutils, absent depuis
+    # Python 3.12) : encore présents sur un serveur mis à jour hors paquet,
+    # ils provoquent une boucle de synchronisation des plugins et des
+    # redémarrages des agents en Python 3.12 et plus.
+    for plugin in updatecherrypy updatefiletreegenerator updatefileviewer \
+                  updatefusion updatesyncthing; do
+        rm -f "/var/lib/pulse2/xmpp_baseplugin/plugin_${plugin}.py"
+    done
+    # Les substituts gardent en mémoire la liste des plugins lue au démarrage
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        for unit in $(systemctl list-units --type=service --state=running --no-legend \
+                      'pulse-xmpp-master-substitute-*' 2>/dev/null | awk '{print $1}'); do
+            systemctl try-restart "$unit" || true
+        done
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0
