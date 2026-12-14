@@ -8,12 +8,79 @@ import sys
 import time
 import logging
 import os
+import threading
 from lib.utils import set_logging_level
 
-plugin = {"VERSION": "1.22", "NAME": "guacamole", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.23", "NAME": "guacamole", "TYPE": "all"}  # fmt: skip
 
 
 logger = logging.getLogger()
+
+# Texte du journal attendu par la console web (actionreversesshguacamole.php)
+TUNNEL_READY = "GUACAMOLE_TUNNEL_READY"
+# Délai maximal de surveillance du port du tunnel sur le relais
+WATCH_TIMEOUT = 120
+# Un tunnel déjà présent au clic (ancien agent qui ne le ferme pas) est
+# considéré comme utilisable s'il est toujours là après ce délai
+OLD_TUNNEL_GRACE = 15
+
+
+def _listen_inodes(port):
+    """Inodes des sockets en écoute (LISTEN) sur le port local donné, lus
+    dans /proc/net/tcp et tcp6 : aucune connexion n'est ouverte vers le
+    poste (une connexion VNC de test déclencherait la demande d'accord)."""
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(table) as f:
+                next(f)
+                for line in f:
+                    cols = line.split()
+                    if len(cols) > 9 and cols[3] == "0A" and int(cols[1].rsplit(":", 1)[1], 16) == port:
+                        inodes.add(cols[9])
+        except (OSError, ValueError, StopIteration):
+            pass
+    return inodes
+
+
+def _watch_tunnel(xmppobject, port, waitid, cux_type, before):
+    """Signale à la console web, par le journal de la session waitid, que le
+    tunnel inverse écoute sur le relais : Guacamole peut alors se connecter
+    sans attendre le délai maximal."""
+    start = time.monotonic()
+    ready = False
+    while time.monotonic() - start < WATCH_TIMEOUT:
+        now = _listen_inodes(port)
+        if now - before:
+            ready = True
+            break
+        if before and now and time.monotonic() - start >= OLD_TUNNEL_GRACE:
+            ready = True
+            break
+        time.sleep(0.5)
+    elapsed = time.monotonic() - start
+    if ready:
+        logger.info(
+            "Guacamole %s tunnel listening on relay port %s after %.1f s", cux_type, port, elapsed
+        )
+        text = "%s %s port %s after %.1f s" % (TUNNEL_READY, cux_type, port, elapsed)
+    else:
+        logger.warning("Guacamole %s tunnel not listening on relay port %s", cux_type, port)
+        text = "GUACAMOLE_TUNNEL_TIMEOUT %s port %s" % (cux_type, port)
+    xmppobject.xmpplog(
+        text,
+        type="deploy",
+        sessionname=waitid,
+        priority=-1,
+        action="xmpplog",
+        who=xmppobject.boundjid.bare,
+        how="",
+        why="",
+        module="Remote_desktop | Guacamole",
+        date=None,
+        fromuser="",
+        touser="",
+    )
 
 
 @set_logging_level
@@ -85,10 +152,22 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             "ret": 0,
             "base64": False,
         }
+        # La console web attend que le tunnel écoute (au lieu d'un délai fixe)
+        waitid = data.get("waitid")
+        before = set()
+        if waitid:
+            before = _listen_inodes(int(localport))
+
         xmppobject.send_message(
             mto=message["to"], mbody=json.dumps(datareversessh), mtype="chat"
         )
 
+        if waitid:
+            threading.Thread(
+                target=_watch_tunnel,
+                args=(xmppobject, int(localport), str(waitid), data["cux_type"], before),
+                daemon=True,
+            ).start()
         return
 
     else:
