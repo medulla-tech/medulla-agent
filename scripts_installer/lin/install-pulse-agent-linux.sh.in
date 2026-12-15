@@ -425,7 +425,7 @@ case "$DISTRO" in
         ;;
     linuxmint)
         case "$VERSION" in
-            22)
+            22.3)
                 PY_VER=3.12
                 ;;
         esac
