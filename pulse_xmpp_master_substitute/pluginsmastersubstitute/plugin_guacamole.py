@@ -10,7 +10,7 @@ from lib.plugins.xmpp import XmppMasterDatabase
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.0", "NAME": "plugin_guacamole", "TYPE": "submaster"}  # fmt: skip
+plugin = {"VERSION": "1.1", "NAME": "plugin_guacamole", "TYPE": "submaster"}  # fmt: skip
 
 
 def action(xmppobject, action, sessionid, data, message, dataobj):
@@ -31,6 +31,9 @@ def action(xmppobject, action, sessionid, data, message, dataobj):
                 "uuid": data["uuid"],
             },
         }
+        # Identifiant du journal attendu par la console web (tunnel prêt)
+        if data.get("waitid"):
+            senddataplugin["data"]["waitid"] = str(data["waitid"])
         logger.debug("senddataplugin %s" % senddataplugin)
 
         xmppobject.send_message(

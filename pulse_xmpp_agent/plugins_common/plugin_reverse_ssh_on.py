@@ -27,7 +27,168 @@ if sys.platform.startswith("win"):
     import win32api
 
 logger = logging.getLogger()
-plugin = {"VERSION": "4.6", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "4.7", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
+
+
+def _xmpplog(objectxmpp, sessionid, text, type="deploy"):
+    objectxmpp.xmpplog(
+        text,
+        type=type,
+        sessionname=sessionid,
+        priority=-1,
+        action="xmpplog",
+        who=objectxmpp.boundjid.bare,
+        how="",
+        why="",
+        module="Notify | Reversessh",
+        date=None,
+        fromuser="",
+        touser="",
+    )
+
+
+def _kill_pid(pid):
+    """Termine le processus pid s'il s'agit bien de ssh.exe (un PID peut être réutilisé)."""
+    import psutil
+
+    try:
+        proc = psutil.Process(int(pid))
+        if proc.name().lower() == "ssh.exe":
+            proc.kill()
+            return True
+    except (psutil.Error, ValueError):
+        pass
+    return False
+
+
+def _windows_reverse_ssh(
+    objectxmpp, data, message, sessionid, reversetype, remoteport, reversessh_server_port
+):
+    """Tunnel SSH inverse sous Windows : ssh.exe lancé directement (sans
+    PowerShell), avec ExitOnForwardFailure et ServerAliveInterval.
+
+    - persistance « no » (déploiements) : PID dans bin/<pid>.pid, comme avant ;
+      les tunnels « no » précédents sont fermés ;
+    - persistance VNC / SSH / RDP (Guacamole) : PID dans
+      bin/reversessh-<type>.tunnel ; seul le tunnel précédent du même type
+      est fermé, ainsi que les anciens tunnels vers le même port du relais
+      restés ouverts par les versions précédentes du plugin.
+    """
+    import psutil
+
+    try:
+        win32net.NetUserGetInfo("", "pulseuser", 0)
+        filekey = os.path.join(utils.getHomedrive("pulseuser"), ".ssh", "id_rsa")
+    except BaseException:
+        filekey = os.path.join(medullaPath(), ".ssh", "id_rsa")
+    utils.apply_perms_sshkey(filekey, private=True)
+
+    sshexec = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "OpenSSH", "ssh.exe")
+    bindir = os.path.join(medullaPath(), "bin")
+    os.makedirs(bindir, exist_ok=True)
+    persistence = str(data.get("persistence", "no") or "no")
+    data["persistence"] = persistence
+    forward = "%s:127.0.0.1:%s" % (data["port"], remoteport)
+
+    # 1) Fermeture des tunnels précédents
+    if persistence.lower() == "no":
+        for name in os.listdir(bindir):
+            if not name.endswith(".pid") or name == "kiosk.pid":
+                continue
+            path = os.path.join(bindir, name)
+            pid = utils.file_get_contents(path).strip(" \n\r\t")
+            if _kill_pid(pid):
+                logger.debug("Closing the reverse SSH tunnel, PID %s", pid)
+                _xmpplog(objectxmpp, sessionid, "Closing reverse ssh tunnel [PID : %s]" % path)
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        tunnelfile = None
+    else:
+        tunnelfile = os.path.join(bindir, "reversessh-%s.tunnel" % persistence.upper())
+        if os.path.isfile(tunnelfile):
+            pid = utils.file_get_contents(tunnelfile).strip(" \n\r\t")
+            if _kill_pid(pid):
+                logger.debug("Closing the previous %s reverse SSH tunnel, PID %s", persistence, pid)
+        # Tunnels vers le même port laissés ouverts par les versions précédentes
+        for proc in psutil.process_iter(["name", "cmdline"]):
+            try:
+                if (proc.info["name"] or "").lower() == "ssh.exe" and forward in " ".join(
+                    proc.info["cmdline"] or []
+                ):
+                    proc.kill()
+                    logger.debug("Closing an old reverse SSH tunnel to %s, PID %s", forward, proc.pid)
+            except psutil.Error:
+                pass
+        # Laisse au serveur SSH du relais le temps de libérer le port
+        time.sleep(1)
+
+    # 2) Lancement de ssh.exe
+    cmd = [
+        sshexec, "-N", "-T", "-%s" % reversetype, forward,
+        "-o", "StrictHostKeyChecking=no",
+        "-o", "UserKnownHostsFile=NUL",
+        "-o", "ExitOnForwardFailure=yes",
+        "-o", "ServerAliveInterval=10",
+        "-o", "ServerAliveCountMax=3",
+        "-i", filekey,
+        "-l", "reversessh",
+        str(data["relayserverip"]),
+        "-p", str(reversessh_server_port),
+    ]
+    if logger.getEffectiveLevel() <= logging.DEBUG:
+        cmd.append("-v")
+    stdout_path = os.path.join(bindir, "reverse_ssh_stdout.log")
+    stderr_path = os.path.join(bindir, "reverse_ssh_stderr.log")
+
+    proc = None
+    for attempt in (1, 2):
+        with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        # ExitOnForwardFailure : ssh s'arrête vite si le port du relais est pris
+        for _ in range(12):
+            if proc.poll() is not None:
+                break
+            time.sleep(0.25)
+        if proc.poll() is None:
+            break
+        logger.warning(
+            "Reverse SSH tunnel %s exited with code %s (attempt %d)", forward, proc.returncode, attempt
+        )
+        time.sleep(2)
+
+    if proc.poll() is not None:
+        try:
+            with open(stderr_path, "r", encoding="utf-8", errors="replace") as f:
+                detail = f.read()[-1500:]
+        except OSError:
+            detail = ""
+        logger.error("Reverse SSH tunnel %s not started: %s", forward, detail)
+        _xmpplog(objectxmpp, sessionid, "Reverse ssh tunnel not started : %s" % detail)
+        return
+
+    pidpath = tunnelfile or os.path.join(bindir, "%s.pid" % proc.pid)
+    with open(pidpath, "w", encoding="ascii") as f:
+        f.write(str(proc.pid))
+    logger.info(
+        "Reverse SSH tunnel started, relay port %s, local port %s, PID %s",
+        data["port"],
+        remoteport,
+        proc.pid,
+    )
+    _xmpplog(
+        objectxmpp,
+        sessionid,
+        "Creating reverse ssh tunnel [persistence: %s PID : %s] %s"
+        % (persistence, proc.pid, " ".join(cmd[:-1] if cmd[-1] == "-v" else cmd)),
+    )
 
 
 def checkresult(result):
@@ -292,218 +453,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     touser="",
                 )
             elif sys.platform.startswith("win"):
-                ############################################################
-                # WINDOWS – Reverse SSH avec PowerShell + logs
-                ############################################################
-
-                # ----------------------------------------------------------
-                # 1) Détermination de la clé SSH à utiliser
-                # ----------------------------------------------------------
-                try:
-                    # Si l’utilisateur pulseuser existe, utiliser son HOME
-                    win32net.NetUserGetInfo("", "pulseuser", 0)
-                    filekey = os.path.join(
-                        utils.getHomedrive("pulseuser"),
-                        ".ssh",
-                        "id_rsa"
-                    )
-                except BaseException:
-                    # Sinon, fallback sur le home Medulla
-                    filekey = os.path.join(medullaPath(), ".ssh", "id_rsa")
-
-                # Appliquer les permissions correctes sur la clé privée
-                utils.apply_perms_sshkey(filekey, private=True)
-                sshexec = os.path.join("c:\\", "progra~1", "OpenSSH", "ssh.exe")
-                reversesshps1 = os.path.join(medullaPath(), "bin", "reversessh.ps1")
-
-                binpath = os.path.join("C:\\Progra~1", "Medulla", "bin")
-                level = logger.getEffectiveLevel()
-                debugmode=""
-                if level <= logging.DEBUG:
-                    debugmode="-v"
-
-                linecmd = [
-                    # Nettoyage de la clé connue
-                    """ssh-keygen -R "[%s]:%s" """ % (data["relayserverip"], reversessh_server_port),
-
-                    # Définition des fichiers stdout / stderr
-                    """$stdout = Join-Path "%s" "reverse_ssh_stdout.log" """ % binpath,
-                    """$stderr = Join-Path "%s" "reverse_ssh_stderr.log" """ % binpath,
-
-                    # Lancement du SSH avec redirections
-                    """$process = Start-Process -FilePath "%s" -ArgumentList "-N -T -%s %s:127.0.0.1:%s -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -i `"%s`" -l reversessh %s -p %s %s" -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru""" % (
-                        sshexec,
-                        reversetype,
-                        data["port"],
-                        remoteport,
-                        filekey,
-                        data["relayserverip"],
-                        reversessh_server_port,
-                        debugmode
-                    ),
-
-                    # PID
-                    """$sshPID = $process.Id""",
-                    """Write-Output "SSH process PID: $sshPID" """,
-
-                    # Fichier PID
-                    """$sshPID | Out-File -FilePath "%s\\$sshPID.pid" -Encoding ASCII""" % binpath,
-                ]
-
-                cmd1 = "\r\n".join(linecmd)
-
-                if not os.path.exists(os.path.join(medullaPath(), "bin")):
-                    os.makedirs(os.path.join(medullaPath(), "bin"))
-                utils.file_put_contents(reversesshps1, cmd1)
-                if "persistence" not in data:
-                    data["persistence"] = "no"
-                # clear tout les reverse ssh
-                searchreversesshprocess = os.path.join(medullaPath(), "bin")
-                for f in [
-                    os.path.join(medullaPath(), "bin", x)
-                    for x in os.listdir(searchreversesshprocess)
-                    if x[-4:] == ".pid"
-                ]:
-                    # Add an exception for kiosk.pid, if not, the kiosk is killed too
-                    if f.endswith("kiosk.pid"):
-                        continue
-                    pid = utils.file_get_contents(f).strip(" \n\r\t")
-                    cmd = "taskkill /F /PID %s" % str(pid)
-                    logger.debug("Closing the reverse SSH tunnel, PID %s", pid)
-                    utils.simplecommand(cmd)
-                    os.remove(f)
-                    objectxmpp.xmpplog(
-                        "Closing reverse ssh tunnel [PID : %s]" % str(f),
-                        type="deploy",
-                        sessionname=sessionid,
-                        priority=-1,
-                        action="xmpplog",
-                        who=objectxmpp.boundjid.bare,
-                        how="",
-                        why="",
-                        module="Notify | Reversessh",
-                        date=None,
-                        fromuser="",
-                        touser="",
-                    )
-                result = utils.powerschellscriptps1(reversesshps1)
-                reverse_ssh_stdout = os.path.join(binpath, "reverse_ssh_stdout.log")
-                reverse_ssh_stderr = os.path.join(binpath, "reverse_ssh_stderr.log")
-                reversessh_debug_content_out = None
-                reversessh_debug_content_err = None
-
-                # DEBUG ou plus verbeux
-                if level <= logging.DEBUG:
-
-                    objectxmpp.xmpplog(
-                            "Reverse ssh script : %s"%cmd1,
-                            type="deploy",
-                            sessionname=sessionid,
-                            priority=-1,
-                            action="xmpplog",
-                            who=objectxmpp.boundjid.bare,
-                            how="",
-                            why="",
-                            module="Notify | Reversessh",
-                            date=None,
-                            fromuser="",
-                            touser="",
-                        )
-
-                    if os.path.isfile(reverse_ssh_stdout) and os.path.getsize(reverse_ssh_stdout) > 0:
-
-                        with open(reverse_ssh_stdout, "r", encoding="utf-8", errors="replace") as f:
-                            reversessh_debug_content_out = f.read()
-                        objectxmpp.xmpplog(
-                            "reversessh info : %s"%reversessh_debug_content_out,
-                            type="deploy",
-                            sessionname=sessionid,
-                            priority=-1,
-                            action="xmpplog",
-                            who=objectxmpp.boundjid.bare,
-                            how="",
-                            why="",
-                            module="Notify | Reversessh",
-                            date=None,
-                            fromuser="",
-                            touser="",
-                        )
-                    else:
-                        pass
-                    if os.path.isfile(reverse_ssh_stderr) and os.path.getsize(reverse_ssh_stderr) > 0:
-                        with open(reverse_ssh_stderr, "r", encoding="utf-8", errors="replace") as f:
-                            reversessh_debug_content_err = f.read()
-                        objectxmpp.xmpplog(
-                            "Reverse ssh output : %s"%reversessh_debug_content_err,
-                            type="deploy",
-                            sessionname=sessionid,
-                            priority=-1,
-                            action="xmpplog",
-                            who=objectxmpp.boundjid.bare,
-                            how="",
-                            why="",
-                            module="Notify | Reversessh",
-                            date=None,
-                            fromuser="",
-                            touser="",
-                        )
-                    else:
-                        pass
-
-                # The PID file of the tunnel can appear a few seconds after the script
-                pidfiles = []
-                for _ in range(10):
-                    time.sleep(1)
-                    pidfiles = [
-                        os.path.join(medullaPath(), "bin", x)
-                        for x in os.listdir(searchreversesshprocess)
-                        if x[-4:] == ".pid" and x != "kiosk.pid"
-                    ]
-                    if pidfiles:
-                        break
-                if not pidfiles:
-                    logger.warning(
-                        "Reverse SSH tunnel not started, relay port %s, local port %s",
-                        data["port"],
-                        remoteport,
-                    )
-                for f in pidfiles:
-                    pidnumber = ""
-                    try:
-                        pidnumber = f.split("\\")[-1][:-4]
-                    except BaseException:
-                        pass
-                    logger.info(
-                        "Reverse SSH tunnel started, relay port %s, local port %s, PID %s",
-                        data["port"],
-                        remoteport,
-                        pidnumber,
-                    )
-                    if "persistence" in data and data["persistence"].lower() != "no":
-                        os.remove(f)
-                        msg = (
-                            "Creating reverse ssh tunnel [persistence: yes PID : %s]\nscript : %s"
-                            % (pidnumber, cmd1)
-                        )
-                    else:
-                        msg = (
-                            "Creating reverse ssh tunnel [persistence: no PID : %s]\nscript :%s"
-                            % (pidnumber, cmd1)
-                        )
-                    objectxmpp.xmpplog(
-                        msg,
-                        type="deploy",
-                        sessionname=sessionid,
-                        priority=-1,
-                        action="xmpplog",
-                        who=objectxmpp.boundjid.bare,
-                        how="",
-                        why="",
-                        module="Notify | Reversessh",
-                        date=None,
-                        fromuser="",
-                        touser="",
-                    )
+                _windows_reverse_ssh(
+                    objectxmpp, data, message, sessionid, reversetype, remoteport,
+                    reversessh_server_port,
+                )
             elif sys.platform.startswith("darwin"):
                 filekey = os.path.join(
                     os.path.expanduser("~medullauser"), ".ssh", "id_rsa"
