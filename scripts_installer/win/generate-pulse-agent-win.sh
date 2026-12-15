@@ -113,7 +113,7 @@ legacy_cgi-2.6.4-py3-none-any.whl \
 "
 WHEEL_FILENAME="wheel-0.48.0-py3-none-any.whl"
 PULSE_AGENT_MODULE="pulse_xmpp_agent"
-RSYNC_DL_FILENAME="cwrsync_6.2.8_x64_free.zip"
+RSYNC_DL_FILENAME="cwrsync_6.5.0_x64_free.zip"
 RSYNC_FILENAME="rsync.zip"
 OPENSSH_NAME="Medulla SSH"
 OPENSSH_VERSION="8.9"
