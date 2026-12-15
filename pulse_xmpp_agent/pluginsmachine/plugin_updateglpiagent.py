@@ -13,10 +13,10 @@ import re
 import shutil
 import time
 
-GLPIAGENTVERSION = "1.20"
+GLPIAGENTVERSION = "1.22"
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.11", "NAME": "updateglpiagent", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.12", "NAME": "updateglpiagent", "TYPE": "machine"}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -179,14 +179,14 @@ def updateGlpiAgent(xmppobject):
     if sys.platform.startswith("win"):
         logger.info("Updating GLPI Agent to version %s", GLPIAGENTVERSION)
 
+        if platform.architecture()[0] != "64bit":
+            logger.error("GLPI Agent %s has no 32-bit Windows installer", GLPIAGENTVERSION)
+            return
+
         windows_tempdir = os.path.join("c:\\", "Windows", "Temp")
         install_tempdir = tempfile.mkdtemp(dir=windows_tempdir)
 
-        if platform.architecture()[0] == "64bit":
-            architecture = "x64"
-        else:
-            architecture = "x86"
-        filename = "GLPI-Agent-%s-%s.msi" % (GLPIAGENTVERSION, architecture)
+        filename = "GLPI-Agent-%s-x64.msi" % GLPIAGENTVERSION
         dl_url = "%s/downloads/win/downloads/%s" % (
             xmppobject.config.update_server,
             filename,
