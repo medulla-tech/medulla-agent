@@ -5,7 +5,8 @@ Priority: optional
 Maintainer: Nicolas Lécureuil <nicolas.lecureuil@siveo.net>
 Uploaders: Nicolas Lécureuil <nicolas.lecureuil@siveo.net>
 Build-Depends: debhelper (>= 9),
-               git, python3-all, python3-setuptools
+               git, python3-all, python3-setuptools,
+               gcc-mingw-w64-x86-64, binutils-mingw-w64-x86-64
 Standards-Version: 3.9.8
 Homepage: http://cyberelk.net/tim/software/pycups/
 Vcs-Git: https://anonscm.debian.org/git/python3-modules/packages/python3-cups.git

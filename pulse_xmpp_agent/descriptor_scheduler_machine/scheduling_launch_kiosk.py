@@ -17,7 +17,7 @@ from lib.agentconffile import directoryconffile
 import configparser
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.8", "NAME": "scheduling_launch_kiosk", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
+plugin = {"VERSION": "1.9", "NAME": "scheduling_launch_kiosk", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
 
 SCHEDULE = {"schedule": "*/5 * * * *", "nb": -1}  # fmt: skip
 
@@ -73,15 +73,32 @@ def launch_kiosk_windows():
         return "no user session is open"
 
     # Command to launch Kiosk if the process is not active
-    command = f"""C:\\progra~1\\Medulla\\bin\\paexec.exe -accepteula -s -i {session_id} -d "C:\\Program Files\\Python3\\pythonw.exe" -m kiosk_interface"""
+    # No PAExec (flagged by EDRs): native launch in the user session.
+    # The PID file now holds the kiosk PID itself (it used to hold the
+    # cmd.exe/paexec PID, which caused duplicate launches).
+    # This scheduler and the agent code (lib) are not updated at the same
+    # time: without lib/winsession.py, keep the former PAExec launch.
+    try:
+        from lib.winsession import run_in_session, gui_python
+    except ImportError:
+        command = f"""C:\\progra~1\\Medulla\\bin\\paexec.exe -accepteula -s -i {session_id} -d "C:\\Program Files\\Python3\\pythonw.exe" -m kiosk_interface"""
+        logger.debug("Starting the kiosk with PAExec (agent without winsession)")
+        process = subprocess.Popen(command, shell=True)
+        with open(pid_file, "w") as f:
+            f.write(str(process.pid))
+        return
 
-    process = subprocess.Popen(command, shell=True)
+    res = run_in_session(
+        [gui_python(), "-m", "kiosk_interface"], session_id=int(session_id), wait=False
+    )
+    if res["pid"] is None:
+        return "the kiosk could not be started: %s" % res["result"]
 
     # Create the PID file with the PID of the new process
     with open(pid_file, "w") as f:
-        f.write(str(process.pid))
+        f.write(str(res["pid"]))
     logger.info(
-        "Kiosk started in the user session %s, PID %d", session_id, process.pid
+        "Kiosk started in the user session %s, PID %d", session_id, res["pid"]
     )
 
 
@@ -449,6 +466,18 @@ def read_config_plugin_agent(objectxmpp):
 
 def get_session_id():
     try:
+        if sys.platform.startswith("win"):
+            # Native API rather than "query user" through cmd.exe
+            # (repli sur "query user" tant que l'agent n'a pas lib/winsession.py)
+            try:
+                from lib.winsession import active_session_id
+            except ImportError:
+                active_session_id = None
+            if active_session_id is not None:
+                sid = active_session_id()
+                if sid is not None:
+                    logger.debug(f"Session ID: {sid}")
+                    return sid
         re = simplecommand("query user")
         if len(re.get("result", [])) >= 2:
             userdata = [x.strip("> ") for x in re["result"][1].split(" ") if x != ""]

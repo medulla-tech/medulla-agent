@@ -7,7 +7,10 @@ import sys
 
 import configparser
 from slixmpp import jid
-import netifaces
+try:
+    import netifaces
+except ImportError:  # netifaces_plus absent (ex. Python récent sans wheel)
+    from lib import netifaces_compat as netifaces
 import json
 import platform
 import os

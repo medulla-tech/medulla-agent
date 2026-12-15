@@ -13,7 +13,6 @@ from slixmpp.exceptions import IqError, IqTimeout
 from slixmpp.xmlstream.stanzabase import ET
 import slixmpp
 import asyncio
-import ssl
 import configparser
 
 if sys.platform == "win32":
@@ -53,6 +52,8 @@ from lib.agentconffile import (
     rotation_file,
 )
 from lib.utils import (
+    get_asyncio_loop,
+    xmpp_tls_compat,
     getIpXmppInterface,
     subnetnetwork,
     check_exist_ip_port,
@@ -139,6 +140,7 @@ class MUCBot(ClientXMPP):
         logging.getLogger("slixmpp").setLevel(conf.log_level_slixmpp)
 
         ClientXMPP.__init__(self, conf.jidagent, conf.confpassword)
+        xmpp_tls_compat(self)
         self.config = conf
 
         # Create tmp config file
@@ -731,7 +733,7 @@ class MUCBot(ClientXMPP):
             self.config.confport,
             data,
         )
-        loop1 = asyncio.get_event_loop()
+        loop1 = get_asyncio_loop()
         loop1.stop()
 
     def handle_disconnected(self, data):
@@ -742,7 +744,7 @@ class MUCBot(ClientXMPP):
             data: The event data.
         """
         logger.debug("Disconnected from the configuration server")
-        loop1 = asyncio.get_event_loop()
+        loop1 = get_asyncio_loop()
         loop1.stop()
 
     def handle_connected(self, data):
@@ -1033,6 +1035,9 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
                 ip_server,
                 tg.confport,
             )
+            # slixmpp 1.8 reads the asyncio loop when it is created: since
+            # Python 3.14 the loop must exist beforehand (no implicit creation).
+            get_asyncio_loop()
             xmpp = MUCBot(tg)
             xmpp.register_plugin("xep_0030")  # Service Discovery
             xmpp.register_plugin("xep_0045")  # Multi-User Chat
@@ -1056,11 +1061,9 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
             xmpp.use_ssl = False
             xmpp.ca_certs = None
 
-            # Disable certificate verification - create custom SSL context
-            ssl_context = ssl.create_default_context()
-            ssl_context.check_hostname = False
-            ssl_context.verify_mode = ssl.CERT_NONE
-            xmpp.ssl_context = ssl_context
+            # Certificate chain verified, host name not checked (the agent
+            # connects by IP address): see lib.utils.xmpp_tls_compat.
+            xmpp_tls_compat(xmpp)
 
             try:
                 connect_xmpp(xmpp, xmpp.address)
@@ -1077,16 +1080,21 @@ def doTask(optstypemachine, optsconsoledebug, optsdeamon, tglevellog, tglogfile)
                 logger.exception(
                     "The XMPP loop of the configurator stopped on an error"
                 )
-            finally:
-                if host_unknown == False:
-                    namefilebool = os.path.join(
-                        os.path.dirname(os.path.realpath(__file__)), "BOOLCONNECTOR"
-                    )
-                    fichier = open(namefilebool, "w")
-                    fichier.close()
-                    # xmpp.loop.close()
-                    logger.debug("Configurator finished, %s written", namefilebool)
-                    break  # Quitte la boucle sans executer le while/else d'erreur relay.
+            except Exception:
+                # Same behaviour as before (break inside finally, refused by
+                # Python 3.14): the error is absorbed when the host is known.
+                if host_unknown:
+                    raise
+                logger.exception("The configurator stopped on an error")
+            if host_unknown == False:
+                namefilebool = os.path.join(
+                    os.path.dirname(os.path.realpath(__file__)), "BOOLCONNECTOR"
+                )
+                fichier = open(namefilebool, "w")
+                fichier.close()
+                # xmpp.loop.close()
+                logger.debug("Configurator finished, %s written", namefilebool)
+                break  # Quitte la boucle sans executer le while/else d'erreur relay.
     else:
         logger.error(
             "No configuration after %d attempts (agent type %s): either the "

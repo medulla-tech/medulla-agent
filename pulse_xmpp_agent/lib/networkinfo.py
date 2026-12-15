@@ -3,7 +3,10 @@
 # SPDX-FileCopyrightText: 2016-2023 Siveo <support@siveo.net>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-import netifaces
+try:
+    import netifaces
+except ImportError:  # netifaces_plus absent (ex. Python récent sans wheel)
+    from lib import netifaces_compat as netifaces
 import subprocess
 
 import platform

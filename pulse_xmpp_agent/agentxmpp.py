@@ -15,7 +15,6 @@ import platform
 import random
 import shutil
 import socket
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -68,6 +67,8 @@ from lib.networkinfo import (
 from lib.reverseport import reverse_port_ssh
 from lib.update_remote_agent import Update_Remote_Agent
 from lib.utils import (
+    get_asyncio_loop,
+    xmpp_tls_compat,
     DateTimebytesEncoderjson,
     Env,
     NetworkInfoxmpp,
@@ -339,6 +340,7 @@ class MUCBot(ClientXMPP):
             handler_slixmpp.addHandler(slixmpp_file_handler)
 
         ClientXMPP.__init__(self, jid.JID(conf.jidagent), conf.passwordconnection)
+        xmpp_tls_compat(self)
         laps_time_update_plugin = 3600
         laps_time_action_extern = 60
         laps_time_handlemanagesession = 20
@@ -1291,7 +1293,7 @@ class MUCBot(ClientXMPP):
             self.disconnect(delay)
         else:
             self.disconnect()
-        loop1 = asyncio.get_event_loop()
+        loop1 = get_asyncio_loop()
         loop1.stop()
 
     def quit_application(self, wait=2):
@@ -1342,7 +1344,7 @@ class MUCBot(ClientXMPP):
         with terminate_lock:
             self.shared_dict["terminate"] = True
         self.startdata = -1
-        loop1 = asyncio.get_event_loop()
+        loop1 = get_asyncio_loop()
         loop1.stop()
 
     async def register(self, iq):
@@ -4219,6 +4221,9 @@ class process_xmpp_agent:
         while True:
             tg = tgconf(optstypemachine)
             self.logger.debug("Connecting to relay %s:%s", tg.Server, int(tg.Port))
+            # slixmpp 1.8 reads the asyncio loop when it is created: since
+            # Python 3.14 the loop must exist beforehand (no implicit creation).
+            get_asyncio_loop()
             xmpp = MUCBot(
                 tg,
                 queue_recv_tcp_to_xmpp,
@@ -4253,11 +4258,9 @@ class process_xmpp_agent:
             xmpp.use_ssl = False
             xmpp.ca_certs = None
 
-            # Disable certificate verification - create custom SSL context
-            ssl_context = ssl.create_default_context()
-            ssl_context.check_hostname = False
-            ssl_context.verify_mode = ssl.CERT_NONE
-            xmpp.ssl_context = ssl_context
+            # Certificate chain verified, host name not checked (the agent
+            # connects by IP address): see lib.utils.xmpp_tls_compat.
+            xmpp_tls_compat(xmpp)
 
             try:
                 connect_xmpp(xmpp, xmpp.server_address)
@@ -4266,7 +4269,7 @@ class process_xmpp_agent:
                     "Connection to relay %s:%s failed", tg.Server, tg.Port
                 )
             try:
-                loop = asyncio.get_event_loop()
+                loop = get_asyncio_loop()
                 loop.run_forever()
             except Exception:
                 self.logger.exception("Agent event loop failed")

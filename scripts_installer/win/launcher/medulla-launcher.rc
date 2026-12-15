@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Métadonnées du lanceur Medulla. version.h est généré à la construction
+ * (VER_STR, VER_COMMA) par generate-pulse-agent-win.sh. */
+#include <winver.h>
+#include "version.h"
+
+#define FILE_NAME "medulla.exe"
+#define FILE_DESC "Medulla Agent"
+
+1 ICON "artwork/install.ico"
+
+1 VERSIONINFO
+FILEVERSION VER_COMMA
+PRODUCTVERSION VER_COMMA
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040C04B0"
+        BEGIN
+            VALUE "CompanyName", "NATSU SAS"
+            VALUE "FileDescription", FILE_DESC
+            VALUE "FileVersion", VER_STR
+            VALUE "InternalName", FILE_NAME
+            VALUE "LegalCopyright", "NATSU SAS - GPL-3.0-or-later"
+            VALUE "OriginalFilename", FILE_NAME
+            VALUE "ProductName", "Medulla"
+            VALUE "ProductVersion", VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x040C, 1200
+    END
+END

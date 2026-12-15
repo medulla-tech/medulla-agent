@@ -286,7 +286,7 @@ Write-Log ""
 # --- Etape 3 : Arret des processus residuels ---
 Write-Log "--- Etape 3 : Arret des processus residuels ---"
 
-$processesToKill = @('python', 'pythonw', 'syncthing')
+$processesToKill = @('medulla', 'medullaw', 'medullanetnotify', 'python', 'pythonw', 'syncthing')
 foreach ($procName in $processesToKill) {
     $procs = Get-Process -Name $procName -ErrorAction SilentlyContinue
     if ($procs) {

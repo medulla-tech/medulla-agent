@@ -9,7 +9,7 @@ import logging
 
 logger = logging.getLogger()
 DEBUGPULSEPLUGIN = 25
-plugin = {"VERSION": "1.2", "NAME": "installpluginscheduled", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.3", "NAME": "installpluginscheduled", "TYPE": "all"}  # fmt: skip
 
 
 @set_logging_level
@@ -20,7 +20,8 @@ def action(objetxmpp, action, sessionid, data, message, dataerreur):
                 objetxmpp.config.pathpluginsscheduled, data["pluginname"]
             )
             try:
-                with open(namefile, "w") as fileplugin:
+                # UTF-8 whatever the system code page (cp1252 on Windows)
+                with open(namefile, "w", encoding="utf-8") as fileplugin:
                     fileplugin.write(str(data["datafile"]))
             except BaseException:
                 logger.exception("Scheduled plugin %s could not be written", namefile)

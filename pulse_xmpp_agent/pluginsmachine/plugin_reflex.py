@@ -41,7 +41,7 @@ import psutil
 from lib.agentconffile import conffilename, medullaPath
 from lib.utils import set_logging_level, getRandomName, Setdirectorytempinfo
 
-plugin = {"VERSION": "1.2", "NAME": "reflex", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.3", "NAME": "reflex", "TYPE": "machine"}  # fmt: skip
 
 logger = logging.getLogger()
 
@@ -399,8 +399,8 @@ def _powershell(script, timeout=DEFAULT_TIMEOUT):
             "powershell",
             "-NoProfile",
             "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
+            # No -ExecutionPolicy Bypass: the execution policy only applies
+            # to .ps1 files, not to -Command, and Bypass is watched by EDRs.
             "-Command",
             script,
         ],
@@ -2404,8 +2404,7 @@ def collect_script_powershell(params, timeout=None):
     if not sys.platform.startswith("win"):
         return _unavailable("collector reserved to Windows")
     return _collect_script(
-        ["powershell.exe", "-NoProfile", "-NonInteractive",
-         "-ExecutionPolicy", "Bypass", "-Command"],
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"],
         params, timeout)
 
 

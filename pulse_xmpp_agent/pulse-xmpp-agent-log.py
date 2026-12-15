@@ -8,7 +8,10 @@ import os
 import logging
 import configparser
 import slixmpp
-import netifaces
+try:
+    import netifaces
+except ImportError:  # netifaces_plus absent (ex. Python récent sans wheel)
+    from lib import netifaces_compat as netifaces
 import random
 from slixmpp.exceptions import IqError, IqTimeout
 import json
@@ -18,7 +21,7 @@ from sqlalchemy import create_engine
 from sqlalchemy import text
 from sqlalchemy import Column, String, Integer, DateTime, Text
 from optparse import OptionParser
-from lib.utils import StreamToLogger
+from lib.utils import StreamToLogger, get_asyncio_loop, xmpp_tls_compat
 
 import copy
 
@@ -28,7 +31,6 @@ import re
 from sqlalchemy.orm import declarative_base
 from lib.logcolor import add_coloring_to_emit_ansi
 from lib.xmpp_compat import connect as connect_xmpp
-import importlib
 
 logger = logging.getLogger()
 Base = declarative_base()
@@ -226,16 +228,14 @@ def md5(fname):
     return hash.hexdigest()
 
 
-if sys.version_info < (3, 0):
-    importlib.reload(sys)
-    sys.setdefaultencoding("utf8")
-else:
+if True:  # Python 3 uniquement
     raw_input = input
 
 
 class MUCBot(slixmpp.ClientXMPP):
     def __init__(self, conf):  # jid, password, room, nick):
         slixmpp.ClientXMPP.__init__(self, conf.Jid, conf.Password)
+        xmpp_tls_compat(self)
         self.engine = None
         self.config = conf
         self.add_event_handler("register", self.register)
@@ -604,6 +604,9 @@ def doTask(opts, conf):
             filename="/var/log/pulse/xmpp-agent-log.log",
             filemode="a",
         )
+    # slixmpp 1.8 lit la boucle asyncio dès sa création : depuis Python 3.14,
+    # elle doit exister avant (plus de création implicite).
+    get_asyncio_loop()
     xmpp = MUCBot(conf)
     xmpp.register_plugin("xep_0030")  # Service Discovery
     xmpp.register_plugin("xep_0045")  # Multi-User Chat

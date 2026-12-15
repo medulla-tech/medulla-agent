@@ -47,6 +47,8 @@ AGENT_PLUGINS_FILENAME="pulse-machine-plugins-${AGENT_VERSION}.tar.gz"
 KIOSK_FILENAME="kiosk-interface-${KIOSK_VERSION}.tar.gz"
 PYTHON64_FILENAME="python-3.14.10-amd64.exe"
 PYTHON_VERSION="3.14.10"
+# Version mineure : son changement déclenche la migration de Python sur les postes
+PYTHON_MINOR="${PYTHON_VERSION%.*}"
 LIBCURL_DL_FILENAME="libcurl4-8.24.0-1-x86_64.tar.xz"
 LIBCURL_FILENAME="cygcurl-4.dll"
 PY_MODULES_64_FILENAMES="python_dateutil-4.0.0-py3-none-any.whl \
@@ -399,6 +401,7 @@ update_nsi_script() {
 		-e "s/@@DOWNLOADS_DIR@@/${DOWNLOADS_DIR}/" \
 		-e "s/@@PYTHON64_FILENAME@@/${PYTHON64_FILENAME}/" \
 		-e "s/@@PYTHON_VERSION@@/${PYTHON_VERSION}/" \
+		-e "s/@@PYTHON_MINOR@@/${PYTHON_MINOR}/" \
 		-e "s/@@FULL_OR_DL_PYTHON64@@/${FULL_OR_DL_PYTHON64}/" \
 		-e "s/@@LIBCURL_FILENAME@@/${LIBCURL_FILENAME}/" \
         -e "s/@@FULL_OR_DL_LIBCURL@@/${FULL_OR_DL_LIBCURL}/" \

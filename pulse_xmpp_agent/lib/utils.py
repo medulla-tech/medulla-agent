@@ -21,6 +21,7 @@ import random
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -28,11 +29,14 @@ import time
 import traceback
 import urllib.request as urllib2
 from configparser import ConfigParser
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pprint import pprint
 from xml.dom.minidom import parseString
 
-import netifaces
+try:
+    import netifaces
+except ImportError:  # netifaces_plus absent (ex. Python récent sans wheel)
+    from . import netifaces_compat as netifaces
 import psutil
 import requests
 
@@ -946,6 +950,50 @@ def loadModule(filename):
     return module
 
 
+def get_asyncio_loop():
+    """
+    Boucle asyncio courante, compatible avec toutes les versions de Python 3.
+
+    asyncio.get_event_loop() lève une erreur depuis Python 3.14 quand aucune
+    boucle n'est définie ; on crée alors la boucle comme le faisaient les
+    versions précédentes.
+    """
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    try:
+        return asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        return loop
+
+
+def xmpp_tls_compat(xmpp_client):
+    """
+    Contexte TLS du client XMPP identique d'une version de Python à l'autre.
+
+    - Depuis Python 3.13, ssl.create_default_context() active
+      VERIFY_X509_STRICT, qui refuse des certificats d'autorité sans certaines
+      extensions (Basic Constraints critique, Authority Key Identifier...).
+    - L'agent se connecte par adresse IP : slixmpp passe alors un
+      server_hostname vide à STARTTLS. Les versions récentes de Python
+      (3.13.x, 3.14.x) refusent désormais check_hostname sans server_hostname,
+      alors que les précédentes ignoraient le contrôle du nom dans ce cas.
+
+    On garde la vérification de la chaîne de confiance (CERT_REQUIRED) et on
+    reproduit le comportement des anciennes versions pour le reste.
+    """
+    try:
+        ctx = xmpp_client.ssl_context
+        ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_REQUIRED
+    except Exception:
+        logging.getLogger().debug("TLS context unchanged", exc_info=True)
+
+
 def call_plugin_separate(name, *args, **kwargs):
     """
     Exécute un plugin spécifié de manière sécurisée et dans un thread séparé.
@@ -980,7 +1028,7 @@ def call_plugin_separate(name, *args, **kwargs):
                     )
                     return
                 # add compteur appel plugins
-                loop = asyncio.get_event_loop()
+                loop = get_asyncio_loop()
                 count = 0
                 try:
                     count = getattr(args[0], f"num_call{args[1]}")
@@ -2723,7 +2771,9 @@ def utc2local(utc):
         datetime in local timezone
     """
     epoch = time.mktime(utc.timetuple())
-    offset = datetime.fromtimestamp(epoch) - datetime.utcfromtimestamp(epoch)
+    offset = datetime.fromtimestamp(epoch) - datetime.fromtimestamp(
+        epoch, timezone.utc
+    ).replace(tzinfo=None)
     return utc + offset
 
 
@@ -4832,8 +4882,7 @@ def base64strencode(data):
             result = result.decode()
     except Exception as e:
         logger.error("Failed to encode data to base64: %s", e)
-    finally:
-        return result
+    return result
 
 
 class Singleton:
@@ -5154,7 +5203,7 @@ def send_data_tcp(datastrdata, hostaddress="127.0.0.1", port=8766):
         data = None
     finally:
         sock.close()
-        return data
+    return data
 
 
 class kb_catalogue:

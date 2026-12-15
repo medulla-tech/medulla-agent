@@ -7,7 +7,10 @@ import sys
 import os
 import logging
 import configparser
-import netifaces
+try:
+    import netifaces
+except ImportError:  # netifaces_plus absent (ex. Python récent sans wheel)
+    from lib import netifaces_compat as netifaces
 import random
 import json
 import hashlib
@@ -17,13 +20,9 @@ import time
 import urllib.request
 import signal
 from threading import Thread
-import importlib
 
 logger = logging.getLogger()
-if sys.version_info < (3, 0):
-    importlib.reload(sys)
-    sys.setdefaultencoding("utf8")
-else:
+if True:  # Python 3 uniquement
     raw_input = input
 maxthread = 0
 nbthread = 0
