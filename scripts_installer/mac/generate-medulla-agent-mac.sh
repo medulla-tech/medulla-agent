@@ -31,8 +31,8 @@
 # - GLPI_AGENT_VERSION    : tag de release github.com/glpi-project/glpi-agent
 # ============================================================================
 AGENT_VERSION="5.6.6"
-PYTHON_VERSION="3.11"
-PYTHON_VERSION_FULL="3.11.9"
+PYTHON_VERSION="3.14"
+PYTHON_VERSION_FULL="3.14.10"
 GLPI_AGENT_VERSION="1.20"
 KIOSK_VERSION="2.1.7"
 # PyQt6 pinné (PyQt6 ET PyQt6-Qt6 à la MÊME version, sinon ABI mismatch au
@@ -365,7 +365,7 @@ launchctl bootout system/io.medulla.agent 2>/dev/null
 killall -9 Python 2>/dev/null
 sleep 1
 
-# ---- Xcode Command Line Tools (needed to compile netifaces, slixmpp) ----
+# ---- Xcode Command Line Tools (needed for source builds) ----
 if ! xcode-select -p &>/dev/null; then
     log "Installation des Xcode Command Line Tools..."
     touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
@@ -478,26 +478,39 @@ APIP="arch -${ARCH} ${PIP}"
 # Install wheels one by one with --no-deps to avoid dependency conflicts
 WHEEL_COUNT=0
 for whl in ${DIR}/wheels/*.whl; do
+    case "$whl" in
+        */aiofiles-*.whl|*/distro-*.whl|*/websockets-*.whl) continue ;;
+    esac
     [ -f "$whl" ] && ${APIP} install --no-deps "$whl" 2>/dev/null && WHEEL_COUNT=$((WHEEL_COUNT+1))
 done
 log "Installed $WHEEL_COUNT wheels from package"
-# Source packages (slixmpp - needs compilation)
+# Source packages
 for src in ${DIR}/wheels/*.tar.gz; do
-    [ -f "$src" ] && ${APIP} install "$src" 2>&1 | tail -2
+    [ -f "$src" ] || continue
+    case "$src" in
+        */posix_ipc-*.tar.gz) continue ;;
+        */slixmpp-*.tar.gz)
+            if ! CARGO_NET_OFFLINE=true ${APIP} install --no-index --find-links="${DIR}/wheels" "$src"; then
+                log "ERREUR: installation de slixmpp impossible"
+                exit 1
+            fi
+            ;;
+        *) ${APIP} install "$src" 2>&1 | tail -2 ;;
+    esac
 done
 # Install sub-dependencies not included in wheels (--no-deps skipped them)
 ${APIP} install --upgrade pip setuptools 2>/dev/null
 ${APIP} install certifi requests urllib3 charset-normalizer idna 2>/dev/null
 # Verify and fallback from PyPI if needed
 MISSING=""
-for mod in psutil Crypto yaml lxml croniter netaddr lmdb posix_ipc requests OpenSSL configparser distro netifaces slixmpp pycurl aiofiles websockets; do
+for mod in psutil Crypto yaml lxml croniter netaddr lmdb requests OpenSSL configparser netifaces slixmpp pycurl; do
     arch -${ARCH} ${INSTALL_DIR}/venv/bin/python3 -c "import $mod" 2>/dev/null || MISSING="$MISSING $mod"
 done
 if [ -n "$MISSING" ]; then
     log "Modules manquants:$MISSING - installation depuis PyPI..."
     ${APIP} install psutil pycryptodome PyYAML lxml croniter netaddr \
-        lmdb posix_ipc requests pyOpenSSL configparser distro netifaces-plus \
-        slixmpp==1.8.5 pycurl aiofiles websockets 2>&1 | tail -5
+        lmdb requests pyOpenSSL configparser netifaces-plus \
+        slixmpp==1.18.0 pycurl 2>&1 | tail -5
 fi
 
 # pycurl sdist sur macOS compile par defaut sans backend SSL choisi ("none/other"),

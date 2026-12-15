@@ -45,62 +45,73 @@ KIOSK_VERSION="2.1.7"
 PULSE_AGENT_FILENAME="pulse-xmpp-agent-${AGENT_VERSION}.tar.gz"
 AGENT_PLUGINS_FILENAME="pulse-machine-plugins-${AGENT_VERSION}.tar.gz"
 KIOSK_FILENAME="kiosk-interface-${KIOSK_VERSION}.tar.gz"
-PYTHON64_FILENAME="python-3.11.9-amd64.exe"
-PYTHON_VERSION="3.11.9"
+PYTHON64_FILENAME="python-3.14.10-amd64.exe"
+PYTHON_VERSION="3.14.10"
 LIBCURL_DL_FILENAME="libcurl4-8.0.1-1.tar.xz"
 LIBCURL_FILENAME="cygcurl-4.dll"
-PY_MODULES_64_FILENAMES="python_dateutil-2.8.2-py2.py3-none-any.whl \
-PyNaCl-1.5.0-cp36-abi3-win_amd64.whl \
-comtypes-1.1.14-py2.py3-none-any.whl \
-paramiko-3.1.0-py3-none-any.whl \
-pytz-2023.3-py2.py3-none-any.whl \
-PyQt6-6.6.1-cp38-abi3-win_amd64.whl  \
-croniter-1.3.14-py2.py3-none-any.whl \
+PY_MODULES_64_FILENAMES="python_dateutil-4.0.0-py3-none-any.whl \
+pynacl-1.6.2-cp38-abi3-win_amd64.whl \
+comtypes-1.5.0-py3-none-any.whl \
+paramiko-5.1.0-py3-none-any.whl \
+invoke-3.0.3-py3-none-any.whl \
+pytz-2026.6-py2.py3-none-any.whl \
+pyqt6-6.12.1-cp310-abi3-win_amd64.whl  \
+croniter-7.0.0-py3-none-any.whl \
 pathlib-1.0.1-py3-none-any.whl \
-pywin32-306-cp311-cp311-win_amd64.whl \
-PyQt6_Qt6-6.6.1-py3-none-win_amd64.whl \
-cryptography-41.0.2-cp37-abi3-win_amd64.whl \
+pywin32-312-cp314-cp314-win_amd64.whl \
+pyqt6_qt6-6.12.1-py3-none-win_amd64.whl \
+cryptography-51.0.1-cp311-abi3-win_amd64.whl \
 ply-3.11-py2.py3-none-any.whl \
-repoze.lru-0.7-py3-none-any.whl \
-PyQt6_sip-13.6.0-cp311-cp311-win_amd64.whl \
-ecdsa-0.18.0-py2.py3-none-any.whl \
-requests-2.28.2-py3-none-any.whl \
+repoze_lru-0.8-py3-none-any.whl \
+pyqt6_sip-13.13.1-cp314-cp314-win_amd64.whl \
+ecdsa-0.19.2-py2.py3-none-any.whl \
+requests-2.34.2-py3-none-any.whl \
 Routes-2.5.1-py2.py3-none-any.whl \
-idna-3.4-py3-none-any.whl \
-psutil-5.9.5-cp36-abi3-win_amd64.whl \
-simplejson-3.19.1-py3-none-any.whl \
+idna-3.22-py3-none-any.whl \
+psutil-7.2.2-cp37-abi3-win_amd64.whl \
+simplejson-4.3.0-py3-none-any.whl \
 WMI-1.5.1-py2.py3-none-any.whl \
-pyasn1-0.5.0-py2.py3-none-any.whl \
-sip-6.8.1-py3-none-any.whl \
-WebOb-1.8.7-py2.py3-none-any.whl \
-pyasn1_modules-0.3.0-py2.py3-none-any.whl \
-six-1.16.0-py2.py3-none-any.whl \
-aiodns-3.0.0-py3-none-any.whl \
-pycares-4.3.0-cp311-cp311-win_amd64.whl \
-slixmpp-1.8.5.tar.gz \
-pycparser-2.21-py2.py3-none-any.whl \
-bcrypt-4.0.1-cp36-abi3-win_amd64.whl \
-pycryptodome-3.18.0-cp35-abi3-win_amd64.whl \
-certifi-2022.12.7-py3-none-any.whl \
-pycurl-7.45.1-cp311-cp311-win_amd64.whl \
+pyasn1-0.6.5-py3-none-any.whl \
+sip-6.17.3-py3-none-any.whl \
+webob-1.8.11-py2.py3-none-any.whl \
+pyasn1_modules-0.4.2-py3-none-any.whl \
+six-1.17.0-py2.py3-none-any.whl \
+aiodns-4.0.4-py3-none-any.whl \
+pycares-5.2.1-cp314-cp314-win_amd64.whl \
+slixmpp-1.18.0.tar.gz \
+pycparser-3.12-py3-none-any.whl \
+bcrypt-5.1.0-cp39-abi3-win_amd64.whl \
+pycryptodome-4.8.0-cp39-abi3-win_amd64.whl \
+certifi-2026.11.20-py3-none-any.whl \
+pycurl-7.49.1-cp314-cp314-win_amd64.whl \
 toml-0.10.2-py2.py3-none-any.whl \
-cffi-1.15.1-cp311-cp311-win_amd64.whl \
-lxml-4.9.2-cp311-cp311-win_amd64.whl \
-pydantic-1.10.7-cp311-cp311-win_amd64.whl \
-typing_extensions-4.5.0-py3-none-any.whl \
-chardet-5.1.0-py3-none-any.whl \
-pyparsing-3.0.9-py3-none-any.whl \
-urllib3-1.26.15-py2.py3-none-any.whl \
-charset_normalizer-3.1.0-cp311-cp311-win_amd64.whl \
-netifaces_plus-0.12.4-cp311-cp311-win_amd64.whl \
+cffi-2.1.1-cp314-cp314-win_amd64.whl \
+lxml-6.2.1-cp314-cp314-win_amd64.whl \
+pydantic_core-2.50.5-cp314-cp314-win_amd64.whl \
+typing_extensions-4.16.0-py3-none-any.whl \
+chardet-7.7.0-py3-none-any.whl \
+pyparsing-3.3.3-py3-none-any.whl \
+urllib3-2.8.0-py3-none-any.whl \
+charset_normalizer-3.5.3-cp314-cp314-win_amd64.whl \
+netifaces_plus-0.12.5-cp314-cp314-win_amd64.whl \
 pypiwin32-223-py3-none-any.whl \
-PyYAML-6.0.1-cp311-cp311-win_amd64.whl \
-lmdb-1.4.1-cp311-cp311-win_amd64.whl \
-netaddr-0.8.0-py2.py3-none-any.whl \
-packaging-24.1-py3-none-any.whl \
-pillow-10.4.0-cp311-cp311-win_amd64.whl \
+pyyaml-6.0.4-cp314-cp314-win_amd64.whl \
+lmdb-3.0.0-cp314-cp314-win_amd64.whl \
+netaddr-1.3.0-py3-none-any.whl \
+packaging-26.4-py3-none-any.whl \
+pillow-13.0.0-cp314-cp314-win_amd64.whl \
+setuptools-84.2.1-py3-none-any.whl \
+setuptools_rust-1.14.0-py3-none-any.whl \
+setuptools_scm-10.3.4-py3-none-any.whl \
+semantic_version-2.10.0-py2.py3-none-any.whl \
+pydantic-2.14.4-py3-none-any.whl \
+annotated_types-0.8.0-py3-none-any.whl \
+typing_inspection-0.4.5-py3-none-any.whl \
+tzdata-2026.6-py2.py3-none-any.whl \
+vcs_versioning-2.6.0-py3-none-any.whl \
+legacy_cgi-2.6.4-py3-none-any.whl \
 "
-WHEEL_FILENAME="wheel-0.42.0-py3-none-any.whl"
+WHEEL_FILENAME="wheel-0.48.0-py3-none-any.whl"
 PULSE_AGENT_MODULE="pulse_xmpp_agent"
 RSYNC_DL_FILENAME="cwrsync_6.2.8_x64_free.zip"
 RSYNC_FILENAME="rsync.zip"
