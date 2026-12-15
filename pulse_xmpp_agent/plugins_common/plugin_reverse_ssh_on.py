@@ -27,7 +27,7 @@ if sys.platform.startswith("win"):
     import win32api
 
 logger = logging.getLogger()
-plugin = {"VERSION": "4.7", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "4.8", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
 
 
 def _xmpplog(objectxmpp, sessionid, text, type="deploy"):
@@ -382,8 +382,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 filekey = os.path.join(
                     os.path.expanduser("~pulseuser"), ".ssh", "id_rsa"
                 )
+                # exec (et non &) : le PID gardé par l'agent est celui de ssh,
+                # ce qui permet de fermer le tunnel précédent du même type
                 dd = """#!/bin/bash
-                /usr/bin/ssh -N -T -%s %s:localhost:%s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "%s" -l reversessh %s -p %s&
+                exec /usr/bin/ssh -N -T -%s %s:localhost:%s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -i "%s" -l reversessh %s -p %s
                 """ % (
                     reversetype,
                     data["port"],
@@ -425,6 +427,17 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                             fromuser="",
                             touser="",
                         )
+                if data["persistence"].lower() != "no":
+                    # Tunnels vers le même port restés ouverts (versions
+                    # précédentes, redémarrage de l'agent) : ils occupent le
+                    # port du relais et empêchent le nouveau tunnel de l'ouvrir
+                    killed = subprocess.run(
+                        ["pkill", "-f", "%s:localhost:%s" % (data["port"], remoteport)]
+                    ).returncode == 0
+                    # Laisse au relais le temps de libérer le port
+                    # (ExitOnForwardFailure arrêterait le nouveau tunnel)
+                    if killed or data["persistence"] in objectxmpp.reversesshmanage:
+                        time.sleep(1)
                 result = subprocess.Popen(args)
                 if "persistence" in data and data["persistence"].lower() != "no":
                     objectxmpp.reversesshmanage[data["persistence"]] = str(result.pid)
