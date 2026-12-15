@@ -13,11 +13,11 @@ from lib import utils
 import time
 
 
-TIGHTVNC = "2.8.90"
-COMPLETETIGHTVNC = "2.8.90.0"
+TIGHTVNC = "2.8.91"
+COMPLETETIGHTVNC = "2.8.91.0"
 logger = logging.getLogger()
 
-plugin = {"VERSION": "2.16", "NAME": "updatetightvnc", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
+plugin = {"VERSION": "2.17", "NAME": "updatetightvnc", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 def get_tightvnc_version():
@@ -51,6 +51,9 @@ def get_tightvnc_version():
 def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
+        return
+    if platform.architecture()[0] != "64bit":
+        logger.error("TightVNC updates require a 64-bit Windows agent")
         return
     if sys.platform.startswith("win"):
         try:
@@ -215,11 +218,7 @@ def updatetightvnc(xmppobject):
         Used_rfb_port = xmppobject.config.rfbport
 
     if sys.platform.startswith("win"):
-        if platform.architecture()[0] == "64bit":
-            architecture = "64bit"
-        else:
-            architecture = "32bit"
-        filename = "tightvnc-%s-gpl-setup-%s.msi" % (TIGHTVNC, architecture)
+        filename = "tightvnc-%s-gpl-setup-64bit.msi" % TIGHTVNC
         dl_url = "%s/downloads/win/downloads/%s" % (
             xmppobject.config.update_server,
             filename,

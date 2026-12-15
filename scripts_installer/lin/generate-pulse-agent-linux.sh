@@ -31,7 +31,7 @@
 # To be defined
 AGENT_VERSION="5.6.6"
 KIOSK_VERSION="2.1.7"
-GLPI_AGENT_VERSION="1.20"
+GLPI_AGENT_VERSION="1.22"
 BASE_URL="https://agents.medulla-tech.io" # Overridden if --base-url is defined
 
 # Go to own folder

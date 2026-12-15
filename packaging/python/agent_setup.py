@@ -13,6 +13,26 @@ with open("README.md", "r") as fh:
 for scheme in list(INSTALL_SCHEMES.values()):
     scheme["data"] = os.path.join(scheme["purelib"], "pulse_xmpp_agent")
 
+if sys.platform == "darwin":
+    platform_requires = ["pycryptodome >= 3.15.0"]
+elif sys.platform.startswith("win"):
+    platform_requires = [
+        "pathlib >= 1.0.1",
+        "pypiwin32 >= 223",
+        "comtypes >= 1.1.14",
+        "wmi >= 1.5.1",
+        "pycryptodome >= 3.15.0",
+    ]
+else:
+    platform_requires = [
+        "posix_ipc >= 1.0.5",
+        "pycryptodomex >= 3.15.0",
+        "xmltodict",
+        "aiofiles",
+        "websockets",
+        "distro",
+    ]
+
 setup(
     name="pulse_xmpp_agent",
     version="5.6.6",
@@ -37,6 +57,7 @@ setup(
     ],
     install_requires=[
         "wheel",
+        "slixmpp >= 1.8.5",
         "pycurl >= 7.45.1",
         "lxml >= 4.9.1",
         "croniter >= 1.3.5",
@@ -47,28 +68,7 @@ setup(
         "netaddr",
         "packaging",
         "pillow",
+        "netifaces_plus",
     ]
-    + (
-        [
-            "slixmpp >= 1.8.5",
-            "pathlib >= 1.0.1",
-            "pypiwin32 >= 223",
-            "comtypes >= 1.1.14",
-            "wmi >= 1.5.1",
-            "netifaces_plus",
-            "pycryptodome >= 3.15.0",
-        ]
-        if "win" in sys.platform
-        else [
-            "slixmpp >= 1.8.5",
-            "posix_ipc >= 1.0.5",
-            "lmdb",
-            "netifaces_plus",
-            "pycryptodomex >= 3.15.0",
-            "xmltodict",
-            "aiofiles",
-            "websockets",
-            "distro",
-        ]
-    ),
+    + platform_requires,
 )

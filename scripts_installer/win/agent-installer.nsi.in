@@ -173,17 +173,11 @@ Section "Python" sec_py
   StrCpy $PYTHON_FILENAME "${PYTHON64_FILENAME}"
 
   ; Check Python version
-  Var /GLOBAL PYTHON_INSTALLED_VERSION
-  Var /GLOBAL PYTHON_VERSION
-  StrCpy $PYTHON_INSTALLED_VERSION "0"
-  StrCpy $PYTHON_VERSION "0"
-  nsExec::ExecToStack "c:\Program Files\Python3\python.exe -V"
+  nsExec::ExecToStack `"$PROGRAMFILES64\Python3\python.exe" -c "import sys; v=tuple(map(int, '${PYTHON_VERSION}'.split('.'))); sys.exit(not (sys.version_info[:2] == v[:2] and sys.version_info[:3] >= v))"`
   Pop $0
   Pop $1
-  StrCpy $0 $1 "" -8
-  ${LogString} "Python installed version is $0" 
-  IntCmp $0 $PYTHON_VERSION SkipPythonInstall done SkipPythonInstall 
-  done:
+  ${LogString} "Python ${PYTHON_VERSION} compatibility check returned $0"
+  StrCmp $0 "0" SkipPythonInstall
 
   ; Install Python
   InstallPython:

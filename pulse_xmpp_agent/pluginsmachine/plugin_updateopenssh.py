@@ -4,35 +4,73 @@
 
 import sys
 import os
+import hashlib
+import ctypes
 from packaging.version import Version
 import logging
 import zipfile
-import platform
 import tempfile
 import time
 import shutil
-import psutil
 from lib import utils
-from lib.agentconffile import (
-    conffilename,
-    medullaPath,
-    directoryconffile,
-    pulseTempDir,
-    conffilenametmp,
-    rotation_file,
-)
+from lib.agentconffile import medullaPath
 import re
 
 if sys.platform.startswith("win"):
     import win32file
     import win32security
 
-OPENSSHVERSION = "9.8.1"
+OPENSSHVERSION = "10.4.0.0.dev0+preview.msi"
+OPENSSH_MSI = {
+    "AMD64": {
+        "filename": "OpenSSH-Win64-v10.4.0.0.msi",
+        "sha256": "788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9",
+        "upgrade_code": "{9E9D0D93-E70D-4424-ADBD-AD3B226A226D}",
+        "install_method": "MSI",
+    },
+    "ARM64": {
+        "filename": "OpenSSH-ARM64-v10.4.0.0.msi",
+        "sha256": "75fa139d8975eedb706d9180f454e2148af09d417692825f383fe00610b00e21",
+        "upgrade_code": "{5D153A07-920A-4978-8B33-8447DD4C42F9}",
+        "install_method": "MSI-ARM64",
+    },
+}
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "2.27", "NAME": "updateopenssh", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
+plugin = {"VERSION": "2.31", "NAME": "updateopenssh", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 programdata_path = os.path.join("C:\\", "ProgramData", "ssh")
+
+
+def native_windows_architecture():
+    kernel32 = ctypes.windll.kernel32
+    try:
+        is_wow64_process2 = kernel32.IsWow64Process2
+    except AttributeError:
+        architecture = os.environ.get(
+            "PROCESSOR_ARCHITEW6432", os.environ.get("PROCESSOR_ARCHITECTURE", "")
+        ).upper()
+    else:
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        is_wow64_process2.argtypes = (
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_ushort),
+            ctypes.POINTER(ctypes.c_ushort),
+        )
+        process_machine = ctypes.c_ushort()
+        native_machine = ctypes.c_ushort()
+        if not is_wow64_process2(
+            kernel32.GetCurrentProcess(),
+            ctypes.byref(process_machine),
+            ctypes.byref(native_machine),
+        ):
+            raise ctypes.WinError()
+        architecture = {0x8664: "AMD64", 0xAA64: "ARM64"}.get(
+            native_machine.value, ""
+        )
+    if architecture not in ("AMD64", "ARM64"):
+        raise ValueError("Unsupported Windows architecture: %r" % architecture)
+    return architecture
 
 
 @utils.set_logging_level
@@ -41,14 +79,44 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
     if not sys.platform.startswith("win"):
         return
     try:
-        # Update if version is lower
-        check_medulla_conformity()
+        architecture = native_windows_architecture()
         installed_version = checkopensshversion()
-        if Version(installed_version) < Version(OPENSSHVERSION):
-            updateopenssh(xmppobject, installed_version)
+        installed = Version(installed_version)
+        target = Version(OPENSSHVERSION)
+        service = "sshd" if installed == target else "sshdaemon"
+        if installed > target:
+            status = utils.simplecommand("sc.exe query sshdaemon")
+            if status["code"] == 1060:
+                service = "sshd"
+            elif status["code"] != 0:
+                logger.error("Could not query sshdaemon: %s", status["result"])
+                return
+        missing_native_msi = (
+            installed == target
+            and installed_openssh_msi_product(architecture) is None
+        )
+        native_healthy = (
+            installed == target
+            and not missing_native_msi
+            and check_if_service_is_running(service)
+        )
+        if native_healthy and legacy_openssh_directory() is not None:
+            if not remove_ssh_service("sshdaemon"):
+                return
+            logger.warning(
+                "Preserving OpenSSH files because the directory may belong to the installed MSI"
+            )
+        if installed < target or (installed == target and not native_healthy):
+            if missing_native_msi:
+                logger.info("Native %s OpenSSH MSI is not installed", architecture)
+            elif installed == target:
+                logger.warning(
+                    "OpenSSH service is not running, forcing its reinstallation"
+                )
+            service = updateopenssh(xmppobject, installed_version, architecture) or service
         else:
-            configure_ssh(xmppobject)
-        StartAndFixSshdaemon()
+            configure_ssh(xmppobject, service)
+        StartAndFixSshdaemon(service)
         # Delete firewall rule if exists (in case it was created by a previous version of the plugin)
         utils.simplecommand(
             'netsh advfirewall firewall delete rule name="SSH for Medulla"'
@@ -57,78 +125,35 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         logger.exception("OpenSSH version check or update failed")
 
 
-def check_medulla_conformity():
+def start_sshdaemon(enable_logs=False, service="sshdaemon"):
     if sys.platform.startswith("win"):
-        # We check the Medulla SSH version
-        cmd = 'reg query "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Medulla SSH" /s | Find "DisplayVersion"'
-        result = utils.simplecommand(cmd)
-        current_ssh_version = result["result"][0].strip().split()[-1]
-
-        if current_ssh_version == OPENSSHVERSION:
-            if check_if_service_is_running():
-                logger.debug("OpenSSH already installed, nothing to do")
-            else:
-                logger.warning(
-                    "OpenSSH service is not installed correctly, forcing its reinstallation"
-                )
-
-                cmd = (
-                    'REG ADD "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Medulla SSH" '
-                    '/v "DisplayVersion" /t REG_SZ  /d "0.0" /f'
-                )
-                result = utils.simplecommand(cmd)
-                if result["code"] != 0:
-                    logger.error(
-                        "OpenSSH registry version could not be reset: %s",
-                        result["result"],
-                    )
-        else:
-            cmd = 'REG DELETE "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Pulse SSH" /f'
-            result = utils.simplecommand(cmd)
-            cmd = (
-                'REG ADD "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Medulla SSH" '
-                '/v "DisplayVersion" /t REG_SZ  /d "0.0" /f'
-            )
-
-            result = utils.simplecommand(cmd)
-            logger.debug(
-                "OpenSSH version %s differs from the Medulla version %s, forcing its reinstallation",
-                current_ssh_version,
-                OPENSSHVERSION,
-            )
-
-
-def start_sshdaemon(enable_logs=False):
-    if sys.platform.startswith("win"):
-        result = utils.simplecommand("sc.exe start sshdaemon")
+        result = utils.simplecommand("sc.exe start %s" % service)
         time.sleep(5)
-        if check_if_service_is_running():
+        if check_if_service_is_running(service):
             if enable_logs:
                 logger.debug("OpenSSH service started")
 
 
-def check_if_service_is_running():
+def check_if_service_is_running(service="sshdaemon"):
     if sys.platform.startswith("win"):
-        is_ssh_started = utils.simplecommand("sc.exe query sshdaemon")
+        is_ssh_started = utils.simplecommand("sc.exe query %s" % service)
         if is_ssh_started["code"] == 0:
             state = [
                 x.strip() for x in is_ssh_started["result"][3].split(" ") if x != ""
             ][3]
-            if state == "STOPPED":
-                return False
-            return True
+            return state == "RUNNING"
 
 
-def StartAndFixSshdaemon():
+def StartAndFixSshdaemon(service="sshdaemon"):
     if sys.platform.startswith("win"):
-        if not check_if_service_is_running():
-            start_sshdaemon(enable_logs=True)
-            if not check_if_service_is_running():
+        if not check_if_service_is_running(service):
+            start_sshdaemon(enable_logs=True, service=service)
+            if not check_if_service_is_running(service):
                 logger.warning(
                     "OpenSSH service failed to start, fixing the permissions of its configuration folder"
                 )
                 FixPermission()
-                start_sshdaemon(enable_logs=True)
+                start_sshdaemon(enable_logs=True, service=service)
 
 
 def checkopensshversion():
@@ -170,6 +195,8 @@ def updateopensshversion(version):
 
         if result["code"] == 0:
             logger.info("OpenSSH updated to version %s", OPENSSHVERSION)
+        else:
+            logger.error("Could not record the OpenSSH version: %s", result["result"])
 
         if version == "0.0":
             cmdDisplay = (
@@ -179,7 +206,7 @@ def updateopensshversion(version):
             utils.simplecommand(cmdDisplay)
 
 
-def configure_ssh(xmppobject):
+def configure_ssh(xmppobject, service="sshdaemon"):
     Used_ssh_port = "22"
     programdata_path = os.path.join("C:\\", "ProgramData", "ssh")
 
@@ -272,179 +299,324 @@ def configure_ssh(xmppobject):
     )
 
     if restart_service:
-        utils.simplecommand("sc stop sshdaemon")
-        start_sshdaemon()
+        utils.simplecommand("sc stop %s" % service)
+        start_sshdaemon(service=service)
         logger.info("OpenSSH configuration updated and service restarted")
 
 
-def updateopenssh(xmppobject, installed_version):
-    Used_ssh_port = "22"
-    if hasattr(xmppobject.config, "sshport"):
-        Used_ssh_port = xmppobject.config.sshport
+def installed_openssh_msi_product(architecture):
+    msi = ctypes.windll.msi
+    upgrade_code = OPENSSH_MSI[architecture]["upgrade_code"]
+    msi.MsiEnumRelatedProductsW.argtypes = (
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_wchar_p,
+    )
+    msi.MsiGetProductInfoW.argtypes = (
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.POINTER(ctypes.c_uint32),
+    )
+    product = ctypes.create_unicode_buffer(39)
+    code = msi.MsiEnumRelatedProductsW(upgrade_code, 0, 0, product)
+    if code == 259:
+        return None
+    if code != 0:
+        raise OSError("Could not enumerate OpenSSH MSI products: %s" % code)
+    second_product = ctypes.create_unicode_buffer(39)
+    code = msi.MsiEnumRelatedProductsW(upgrade_code, 0, 1, second_product)
+    if code == 0:
+        raise OSError("Multiple related OpenSSH MSI products are installed")
+    if code != 259:
+        raise OSError("Could not enumerate OpenSSH MSI products: %s" % code)
 
+    version = ctypes.create_unicode_buffer(64)
+    length = ctypes.c_uint32(len(version))
+    code = msi.MsiGetProductInfoW(
+        product.value, "VersionString", version, ctypes.byref(length)
+    )
+    if code != 0:
+        raise OSError("Could not read the OpenSSH MSI version: %s" % code)
+    return product.value, Version(version.value)
+
+
+def stop_ssh_service(service):
+    status = utils.simplecommand("sc.exe query %s" % service)
+    if status["code"] == 1060:
+        return True
+    if status["code"] != 0:
+        logger.error("Could not query %s: %s", service, status["result"])
+        return False
+    result = utils.simplecommand("sc.exe stop %s" % service)
+    if result["code"] not in (0, 1062):
+        logger.error("Could not stop %s: %s", service, result["result"])
+        return False
+    for _ in range(30):
+        status = utils.simplecommand("sc.exe query %s" % service)
+        if status["code"] == 1060:
+            return True
+        if status["code"] != 0:
+            logger.error("Could not query %s: %s", service, status["result"])
+            return False
+        if len(status["result"]) > 3 and re.search(
+            r":\s*1\s+", status["result"][3]
+        ):
+            return True
+        time.sleep(1)
+    logger.error("Timed out waiting for %s to stop", service)
+    return False
+
+
+def remove_ssh_service(service):
+    if not stop_ssh_service(service):
+        return False
+    result = utils.simplecommand("sc.exe delete %s" % service)
+    if result["code"] not in (0, 1060):
+        logger.error("Could not delete %s: %s", service, result["result"])
+        return False
+    for _ in range(30):
+        result = utils.simplecommand("sc.exe query %s" % service)
+        if result["code"] == 1060:
+            return True
+        if result["code"] != 0:
+            logger.error("Could not query %s: %s", service, result["result"])
+            return False
+        time.sleep(1)
+    logger.error("Timed out waiting for %s to be deleted", service)
+    return False
+
+
+def legacy_openssh_directory():
+    result = utils.simplecommand("sc.exe qc sshdaemon")
+    if result["code"] == 1060:
+        return None
+    if result["code"] != 0:
+        raise OSError("Could not inspect sshdaemon: %s" % result["result"])
+    legacy_dir = os.path.join("c:\\", "progra~1", "OpenSSH")
+    expected = os.path.join(legacy_dir, "sshd.exe")
+    for line in result["result"]:
+        match = re.match(r"\s*BINARY_PATH_NAME\s*:\s*(.*?)\s*$", line, re.I)
+        if match:
+            path = match.group(1).strip('"')
+            if path.lower() == expected.lower():
+                return legacy_dir
+            break
+    raise ValueError("sshdaemon does not use the Medulla legacy OpenSSH path")
+
+
+def install_openssh_rsync(xmppobject, windows_tempdir, windows_system):
+    nytrio_path = os.path.join(
+        os.environ["ProgramFiles(x86)"], "Nytrio", "OpenSSH"
+    )
+    if os.path.isdir(nytrio_path):
+        return True
+
+    rsync_tempdir = tempfile.mkdtemp(dir=windows_tempdir)
+    rsync_zip = os.path.join(rsync_tempdir, "rsync.zip")
+    rsync_url = "%s/downloads/win/downloads/rsync.zip" % (
+        xmppobject.config.update_server
+    )
+    result, message = utils.downloadfile(rsync_url, rsync_zip).downloadurl()
+    if not result:
+        logger.error("OpenSSH rsync download failed: %s", message)
+        return False
+    try:
+        with zipfile.ZipFile(rsync_zip, "r") as archive:
+            archive.extractall(rsync_tempdir)
+        rsync_dir = os.path.join(rsync_tempdir, "rsync")
+        destination = os.path.join("C:\\", "Windows", windows_system)
+        for name in os.listdir(rsync_dir):
+            source = os.path.join(rsync_dir, name)
+            if os.path.isfile(source):
+                shutil.copy(source, os.path.join(destination, name))
+    except (OSError, zipfile.BadZipFile):
+        logger.exception("Could not install rsync for OpenSSH")
+        return False
+    return True
+
+
+def prepare_initial_sshd_config(xmppobject):
+    config_path = os.path.join(programdata_path, "sshd_config")
+    if os.path.exists(config_path):
+        return True
+    port = getattr(xmppobject.config, "sshport", "22")
+    if not os.path.isdir(programdata_path):
+        attributes = win32security.SECURITY_ATTRIBUTES()
+        attributes.SECURITY_DESCRIPTOR = (
+            win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
+                "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;AU)",
+                win32security.SDDL_REVISION_1,
+            )
+        )
+        win32file.CreateDirectory(programdata_path, attributes)
+    try:
+        with open(config_path, "x", encoding="utf-8") as file:
+            file.write(
+                "Port %s\n"
+                "PubkeyAuthentication yes\n"
+                "PasswordAuthentication no\n"
+                "AuthorizedKeysFile .ssh/authorized_keys\n"
+                "SyslogFacility LOCAL0\n"
+                "GatewayPorts yes\n"
+                "HostKeyAlgorithms +ssh-rsa\n"
+                "PubkeyAcceptedAlgorithms +ssh-rsa\n"
+                "Subsystem sftp sftp-server.exe\n" % port
+            )
+    except FileExistsError:
+        return True
+    except OSError:
+        logger.exception("Could not prepare the OpenSSH configuration")
+        return False
+    return True
+
+
+def updateopenssh(xmppobject, installed_version, architecture):
     logger.info("Updating OpenSSH to version %s", OPENSSHVERSION)
+    package = OPENSSH_MSI[architecture]
+    windows_tempdir = os.path.join("C:\\", "Windows", "Temp")
+    install_tempdir = tempfile.mkdtemp(dir=windows_tempdir)
+    installer = os.path.join(install_tempdir, package["filename"])
+    url = "%s/downloads/win/downloads/%s" % (
+        xmppobject.config.update_server,
+        package["filename"],
+    )
+    result, message = utils.downloadfile(url, installer).downloadurl()
+    if not result:
+        logger.error("OpenSSH MSI download failed: %s", message)
+        return
 
-    if sys.platform.startswith("win"):
-        if platform.architecture()[0] == "64bit":
-            architecture = "Win64"
-            windows_system = "SysWOW64"
-        else:
-            architecture = "Win32"
-            windows_system = "System32"
+    try:
+        digest = hashlib.sha256()
+        with open(installer, "rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        logger.exception("Could not verify the OpenSSH MSI")
+        return
+    if digest.hexdigest() != package["sha256"]:
+        logger.error("OpenSSH MSI checksum mismatch; update aborted")
+        return
 
-        pulsedir_path = os.path.join(medullaPath(), "bin")
-        opensshdir_path = os.path.join("c:\\", "progra~1", "OpenSSH")
-        sshdaemon_bin_path = os.path.join(opensshdir_path, "sshd.exe")
-        mandriva_sshdir_path = os.path.join(
-            os.environ["ProgramFiles(x86)"], "Mandriva", "OpenSSH"
+    native_product = installed_openssh_msi_product(architecture)
+    other_architecture = "ARM64" if architecture == "AMD64" else "AMD64"
+    other_product = installed_openssh_msi_product(other_architecture)
+    target_msi_version = Version("10.4.0.0")
+    if native_product and other_product:
+        logger.error("Both AMD64 and ARM64 OpenSSH MSI products are installed")
+        return
+    existing_product = native_product or other_product
+    if existing_product and existing_product[1] > target_msi_version:
+        logger.error("A newer OpenSSH MSI (%s) is already installed", existing_product[1])
+        return
+    if other_product:
+        registry = utils.simplecommand(
+            'reg query "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Medulla SSH" '
+            '/v "InstallMethod"'
         )
-        nytrio_sshdir_path = os.path.join(
-            os.environ["ProgramFiles(x86)"], "Nytrio", "OpenSSH"
-        )
-        windows_tempdir = os.path.join("C:\\", "Windows", "Temp")
-        programdata_path = os.path.join("C:\\", "ProgramData", "ssh")
-        rsync_dest_folder = os.path.join("C:\\", "Windows", windows_system)
-
-        install_tempdir = tempfile.mkdtemp(dir=windows_tempdir)
-
-        filename = "OpenSSH-%s.zip" % architecture
-        extracted_path = "OpenSSH-%s" % architecture
-        dl_url = "%s/downloads/win/downloads/%s" % (
-            xmppobject.config.update_server,
-            filename,
-        )
-        result, txtmsg = utils.downloadfile(
-            dl_url, os.path.join(install_tempdir, filename)
-        ).downloadurl()
-
-        if result:
-            # Download success
-            agent_uninstall = utils.simplecommandstr("sc.exe qc ssh-agent")
-            if agent_uninstall["code"] == 0:
-                if opensshdir_path in agent_uninstall["result"]:
-                    utils.simplecommand("sc.exe stop ssh-agent")
-                    utils.simplecommand("sc.exe delete ssh-agent")
-
-            daemon_uninstall = utils.simplecommand("sc.exe query sshdaemon")
-            if daemon_uninstall["code"] == 0:
-                utils.simplecommand("sc.exe stop sshdaemon")
-                utils.simplecommand("sc.exe delete sshdaemon")
-
-            nativessh_uninstall = utils.simplecommand("sc.exe query sshd")
-            if nativessh_uninstall["code"] == 0:
-                utils.simplecommand("sc.exe stop sshd")
-                utils.simplecommand("sc.exe delete sshd")
-
-            if os.path.isdir(mandriva_sshdir_path):
-                current_dir = os.getcwd()
-                os.chdir(mandriva_sshdir_path)
-                uninstall_mandriva_ssh = utils.simplecommand("uninst.exe /S")
-                if uninstall_mandriva_ssh["code"] == 0:
-                    logger.debug("Old Mandriva OpenSSH uninstalled")
-
-                os.chdir(current_dir)
-                os.rmdir(uninstall_mandriva_ssh)
-
-            if os.path.isdir(opensshdir_path):
-                PROCNAME = "sshd.exe"
-                os.system("taskkill /F /IM %s" % PROCNAME)
-                try:
-                    shutil.rmtree(opensshdir_path)
-                except OSError as e:
-                    logger.error(
-                        "Deletion of the OpenSSH folder %s failed: %s",
-                        opensshdir_path,
-                        e,
-                    )
-                    return
-
-            current_dir = os.getcwd()
-            os.chdir(install_tempdir)
-            openssh_zip_file = zipfile.ZipFile(filename, "r")
-            openssh_zip_file.extractall()
-
-            try:
-                shutil.copytree(
-                    os.path.join(install_tempdir, extracted_path), opensshdir_path
-                )
-            except Exception as e:
-                logger.error("Copy of the OpenSSH files failed: %s", e)
-                return
-
-            os.chdir(current_dir)
-
-            sshdaemonDesc = "SSH protocol based service to provide secure encrypted communications between two untrusted hosts over an insecure network."
-            command_sshdaemon = (
-                'sc.exe create sshdaemon binPath= "%s" DisplayName= "Medulla SSH Server" start= auto'
-                % sshdaemon_bin_path
+        expected = OPENSSH_MSI[other_architecture]["install_method"]
+        values = [line.split() for line in registry["result"]]
+        if registry["code"] != 0 or not any(
+            len(value) >= 3 and value[0] == "InstallMethod" and value[-1] == expected
+            for value in values
+        ):
+            logger.error(
+                "Cannot replace %s OpenSSH MSI: it is not recorded as Medulla-managed",
+                other_architecture,
             )
-            utils.simplecommand(command_sshdaemon)
-
-            utils.simplecommand(
-                "sc.exe privs sshdaemon SeAssignPrimaryTokenPrivilege/SeTcbPrivilege/SeBackupPrivilege/SeRestorePrivilege/SeImpersonatePrivilege"
-            )
-
-            utils.simplecommand("sc stop sshdaemon")
-
-            try:
-                shutil.copyfile(
-                    os.path.join(opensshdir_path, "sshd_config_default"),
-                    os.path.join(programdata_path, "sshd_config"),
-                )
-            except Exception as e:
-                logger.error(
-                    "Copy of the default OpenSSH configuration failed: %s", e
-                )
-                return
-
-            configure_ssh(xmppobject)
-            start_sshdaemon()
-        else:
-            # Download error
-            logger.error("OpenSSH download failed: %s", txtmsg)
             return
-
-        if not os.path.isdir(nytrio_sshdir_path):
-            rsync_tempdir = tempfile.mkdtemp(dir=windows_tempdir)
-            rsync_filename = "rsync.zip"
-            rsync_extracted_path = "rsync"
-            rsync_dl_url = "%s/downloads/win/downloads/%s" % (
-                xmppobject.config.update_server,
-                rsync_filename,
+    legacy_dir = legacy_openssh_directory()
+    if Version(installed_version) == Version(OPENSSHVERSION):
+        registry = utils.simplecommand(
+            'REG ADD "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Medulla SSH" '
+            '/v "DisplayVersion" /t REG_SZ /d "0.0" /f'
+        )
+        if registry["code"] != 0:
+            logger.error("Could not mark OpenSSH update as pending: %s", registry["result"])
+            return
+    if legacy_dir and not stop_ssh_service("sshdaemon"):
+        return
+    if not prepare_initial_sshd_config(xmppobject):
+        return
+    log_path = os.path.join(install_tempdir, "openssh-install.log")
+    if other_product:
+        uninstall_log = os.path.join(install_tempdir, "openssh-uninstall.log")
+        command = 'msiexec.exe /x "%s" /qn /norestart /l*v "%s"' % (
+            other_product[0],
+            uninstall_log,
+        )
+        result = utils.simplecommand(command)
+        if result["code"] == 3010:
+            logger.warning("OpenSSH MSI removal requires a reboot; see %s", uninstall_log)
+            return "sshd"
+        if result["code"] != 0:
+            logger.error(
+                "OpenSSH MSI removal failed with code %s; see %s: %s",
+                result["code"],
+                uninstall_log,
+                result["result"],
             )
-            rsync_result, rsync_txtmsg = utils.downloadfile(
-                rsync_dl_url, os.path.join(rsync_tempdir, rsync_filename)
-            ).downloadurl()
+            return "sshd"
+    if native_product is None:
+        for service in ("sshd", "ssh-agent"):
+            if not remove_ssh_service(service):
+                return
+        if legacy_dir:
+            try:
+                if os.path.isdir(legacy_dir):
+                    shutil.rmtree(legacy_dir)
+            except OSError:
+                logger.exception("Could not remove legacy OpenSSH files from %s", legacy_dir)
+                return
+    elif legacy_dir:
+        logger.warning(
+            "Preserving legacy OpenSSH files because the directory may belong to the installed MSI"
+        )
 
-            if rsync_result:
-                current_dir = os.getcwd()
-                os.chdir(rsync_tempdir)
-                rsync_zip_file = zipfile.ZipFile(rsync_filename, "r")
-                rsync_zip_file.extractall()
+    if native_product and native_product[1] == target_msi_version:
+        command = 'msiexec.exe /fomus "%s" /qn /norestart /l*v "%s"' % (
+            installer,
+            log_path,
+        )
+    else:
+        command = 'msiexec.exe /i "%s" /qn /norestart ADD_PATH=0 /l*v "%s"' % (
+            installer,
+            log_path,
+        )
+    result = utils.simplecommand(command)
+    if result["code"] in (0, 3010):
+        registry = utils.simplecommand(
+            'REG ADD "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Medulla SSH" '
+            '/v "InstallMethod" /t REG_SZ /d "%s" /f' % package["install_method"]
+        )
+        if registry["code"] != 0:
+            logger.error("Could not record OpenSSH MSI ownership: %s", registry["result"])
+            return "sshd"
+    if result["code"] not in (0, 3010):
+        logger.error(
+            "OpenSSH MSI failed with code %s; see %s: %s",
+            result["code"],
+            log_path,
+            result["result"],
+        )
+        return
+    if legacy_dir and not remove_ssh_service("sshdaemon"):
+        return "sshd"
+    if result["code"] == 3010:
+        logger.warning("OpenSSH MSI requires a reboot; see %s", log_path)
+        return "sshd"
 
-                rsync_files = os.listdir(os.path.join(rsync_tempdir, "rsync"))
-                for rsync_file in rsync_files:
-                    full_rsync_file_name = os.path.join(
-                        rsync_tempdir, "rsync", rsync_file
-                    )
-
-                    if os.path.isfile(full_rsync_file_name):
-                        try:
-                            shutil.copy(
-                                full_rsync_file_name,
-                                os.path.join(rsync_dest_folder, rsync_file),
-                            )
-                        except Exception as e:
-                            logger.error(
-                                "Copy of the rsync files for OpenSSH failed: %s", e
-                            )
-                            return
-
-            os.chdir(current_dir)
-            os.chdir(opensshdir_path)
-            utils.simplecommand("ssh-keygen -A")
-
-        updateopensshversion(installed_version)
+    configure_ssh(xmppobject, "sshd")
+    if not install_openssh_rsync(xmppobject, windows_tempdir, "SysWOW64"):
+        return "sshd"
+    if not check_if_service_is_running("sshd"):
+        StartAndFixSshdaemon("sshd")
+        if not check_if_service_is_running("sshd"):
+            logger.error("OpenSSH service did not start; update not recorded")
+            return "sshd"
+    updateopensshversion(installed_version)
+    return "sshd"
 
 
 def FixPermission():
