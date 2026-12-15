@@ -232,17 +232,50 @@ Write-Log ""
 # --- Etape 2 : Arret et suppression des services Windows ---
 Write-Log "--- Etape 2 : Arret et suppression des services ---"
 
+$openSSHMsiUninstallFailed = $false
+$sshRegistryPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Medulla SSH'
+$sshInstallMethod = Get-ItemPropertyValue -Path $sshRegistryPath -Name 'InstallMethod' -ErrorAction SilentlyContinue
+if ($sshInstallMethod -in 'MSI', 'MSI-ARM64') {
+    try {
+        $installer = New-Object -ComObject WindowsInstaller.Installer -ErrorAction Stop
+        $upgradeCode = if ($sshInstallMethod -eq 'MSI-ARM64') {
+            '{5D153A07-920A-4978-8B33-8447DD4C42F9}'
+        } else {
+            '{9E9D0D93-E70D-4424-ADBD-AD3B226A226D}'
+        }
+        $products = @($installer.RelatedProducts($upgradeCode))
+        if ($products.Count -gt 1) {
+            throw "Plusieurs produits OpenSSH MSI correspondent au code de mise a niveau $upgradeCode."
+        }
+        foreach ($product in $products) {
+            $proc = Start-Process -FilePath 'msiexec.exe' `
+                        -ArgumentList "/x $product /quiet /norestart" `
+                        -Wait -PassThru -ErrorAction Stop
+            if ($proc.ExitCode -notin 0, 1605, 3010) {
+                Write-Log "Echec de la desinstallation OpenSSH MSI : $($proc.ExitCode)." 'ERROR'
+                $openSSHMsiUninstallFailed = $true
+            } elseif ($proc.ExitCode -eq 3010) {
+                Write-Log "La desinstallation OpenSSH MSI necessite un redemarrage." 'WARN'
+            }
+        }
+    } catch {
+        Write-Log "Echec de la desinstallation OpenSSH MSI : $_" 'ERROR'
+        $openSSHMsiUninstallFailed = $true
+    }
+}
+
 # Services installes par l'agent Medulla (courants + heritage Pulse)
 $servicesToRemove = @(
     'medullaagent',       # Service principal de l'agent Medulla
     'medullanetnotify',   # Service de notification reseau Medulla
-    'sshd',              # Serveur OpenSSH (installe par le plugin updateopenssh)
-    'ssh-agent',         # Agent SSH (installe par le plugin updateopenssh)
     'pulseagent',        # Heritage : ancienne denomination Pulse
     'pulsenetworknotify', # Heritage : ancienne denomination Pulse
     'tvnserver',          # TightVNC Server
     'tvnservice'          # TightVNC Service (variante)
 )
+if (-not $openSSHMsiUninstallFailed) {
+    $servicesToRemove += @('sshdaemon', 'sshd', 'ssh-agent')
+}
 
 foreach ($svcName in $servicesToRemove) {
     Stop-AndRemoveService -ServiceName $svcName
@@ -428,6 +461,9 @@ $registryKeys = @(
 )
 
 foreach ($key in $registryKeys) {
+    if ($openSSHMsiUninstallFailed -and $key -eq 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Medulla SSH') {
+        continue
+    }
     Remove-RegistryKeyHKLM -SubKey $key
 }
 

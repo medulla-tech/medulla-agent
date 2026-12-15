@@ -18,7 +18,7 @@ import sys
 from lib.agentconffile import medullaPath
 from lib.utils import simplecommand
 
-plugin = {"VERSION": "1.3", "NAME": "scheduling_medulla_clean", "TYPE": "all", "SCHEDULED": True}  # fmt: skip
+plugin = {"VERSION": "1.4", "NAME": "scheduling_medulla_clean", "TYPE": "all", "SCHEDULED": True}  # fmt: skip
 
 # Random time per machine, in working hours: desktops are off at night.
 SCHEDULE = {"schedule": "$[0,59] $[8,17] * * *", "nb": -1}
@@ -96,6 +96,22 @@ def _remove_state_files(prefix, suffix):
     return removed
 
 
+def _remove_system_item(label, check, delete):
+    """Delete one system item when the check command finds it, return 0 or 1."""
+    if simplecommand(check)["code"] != 0:
+        return 0
+    result = simplecommand(delete, strimresult=True)
+    if result["code"] != 0:
+        logger.warning(
+            "Obsolete %s could not be removed: %s",
+            label,
+            " ".join(result["result"]),
+        )
+        return 0
+    logger.debug("Obsolete %s removed", label)
+    return 1
+
+
 def _clean_old_monitoring(objectxmpp):
     """Old monitoring, dropped in 2026: plugins and per-service state files."""
     removed = _remove_plugins(
@@ -142,6 +158,26 @@ def _clean_old_notification(objectxmpp):
     return _remove(path) if os.path.isfile(path) else 0
 
 
+def _clean_old_vim(objectxmpp):
+    """Portable Vim for Windows, dropped in 2026: plugin, binary and program entry."""
+    removed = _remove_plugins(["plugin_updatevim.py"])
+    if not sys.platform.startswith("win"):
+        return removed
+    install = medullaPath()
+    if not install:
+        return removed
+    path = os.path.join(install, "bin", "vim.exe")
+    if os.path.isfile(path):
+        removed += _remove(path)
+    key = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Medulla Vim"
+    removed += _remove_system_item(
+        "installed program entry Medulla Vim",
+        f'reg query "{key}"',
+        f'reg delete "{key}" /f',
+    )
+    return removed
+
+
 def _remove_windows_syncthing():
     """Syncthing on a Windows machine only served the P2P deployment: binaries,
     configuration, log, installed program entry and firewall rule."""
@@ -184,18 +220,7 @@ def _remove_windows_syncthing():
             f'netsh advfirewall firewall delete rule name="{rule}"',
         ),
     ):
-        if simplecommand(check)["code"] != 0:
-            continue
-        result = simplecommand(delete, strimresult=True)
-        if result["code"] != 0:
-            logger.warning(
-                "Obsolete %s could not be removed: %s",
-                label,
-                " ".join(result["result"]),
-            )
-            continue
-        logger.debug("Obsolete %s removed", label)
-        removed += 1
+        removed += _remove_system_item(label, check, delete)
     return removed
 
 

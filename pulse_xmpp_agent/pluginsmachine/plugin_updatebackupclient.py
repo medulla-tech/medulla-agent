@@ -10,11 +10,11 @@ import tempfile
 import os
 import socket
 
-URBACKUP_VERSION = "2.5.25"
+URBACKUP_VERSION = "2.5.26"
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.8", "NAME": "updatebackupclient", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
+plugin = {"VERSION": "1.9", "NAME": "updatebackupclient", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level

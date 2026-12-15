@@ -182,6 +182,7 @@ setup_agent() {
         case "$DISTRO" in
             almalinux)
                 groupadd -r pulseuser 2>/dev/null || true
+                ln -s /usr/bin/bash /bin/rbash
                 useradd -r -m -d /home/pulseuser -s /bin/rbash -g pulseuser pulseuser
                 ;;
             *)
@@ -425,7 +426,7 @@ case "$DISTRO" in
         ;;
     linuxmint)
         case "$VERSION" in
-            22)
+            22|22.1|22.2|22.3)
                 PY_VER=3.12
                 ;;
         esac

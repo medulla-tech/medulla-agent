@@ -12,7 +12,7 @@
 [ "$(id -u)" -ne 0 ] && { echo "Lancer en root : sudo /opt/medulla/uninstall-medulla-agent-mac.sh"; exit 1; }
 
 PLIST=/Library/LaunchDaemons/io.medulla.agent.plist
-PYTHON_VERSION="3.11"
+PYTHON_VERSION="3.14"
 
 echo "[Medulla] === Etape 1 : arret du LaunchDaemon ==="
 launchctl bootout system "$PLIST" 2>/dev/null

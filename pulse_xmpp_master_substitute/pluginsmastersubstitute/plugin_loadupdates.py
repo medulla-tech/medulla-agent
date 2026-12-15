@@ -12,6 +12,7 @@ approved updates, and their automatic deployment.
 import configparser
 import logging
 import os
+import threading
 
 from lib.plugins.updates import UpdatesDatabase
 from lib.plugins.updates import deployments
@@ -22,6 +23,8 @@ logger = logging.getLogger()
 
 # seconds between two automatic deployment runs
 AUTO_DEPLOY_INTERVAL = 600
+# seconds between two searches of the reports stored before the inventory of their machine
+LINK_REPORTS_INTERVAL = 60
 
 plugin = {"VERSION": "1.0", "NAME": "loadupdates", "TYPE": "substitute", "LOAD": "START"}  # fmt: skip
 
@@ -37,6 +40,14 @@ def start(objectxmpp):
     if not database.is_activated:
         logger.error("Plugin loadupdates: add updates to activate_plugin")
         return
+    # does not need the mirror
+    objectxmpp.schedule(
+        "updates_link_reports",
+        LINK_REPORTS_INTERVAL,
+        start_link_reports,
+        (database,),
+        repeat=True,
+    )
     if not (config["url"] and config["server_id"] and config["key"]):
         logger.error("Plugin loadupdates: url, server_id and key are required in loadupdates.ini")
         with database.store() as store:
@@ -78,6 +89,18 @@ def refresh(client, database, recompute=False):
         then=lambda: start_build(database, retry_failed=True),
         recompute=recompute,
     )
+
+
+def link_reports(database):
+    # A machine now in its entity may bring an update already approved by a rule
+    if database.link_reports():
+        start_build(database)
+
+
+def start_link_reports(database):
+    threading.Thread(
+        target=link_reports, args=(database,), name="updates_link_reports", daemon=True
+    ).start()
 
 
 def read_config(objectxmpp):
