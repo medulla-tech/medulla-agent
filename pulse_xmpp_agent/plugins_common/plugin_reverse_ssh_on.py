@@ -474,7 +474,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 filekey = os.path.join(
                     os.path.expanduser("~medullauser"), ".ssh", "id_rsa"
                 )
-                dd = "#!/bin/bash\nexec /usr/bin/ssh -N -T -%s %s:localhost:%s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -i \"%s\" -l reversessh %s -p %s\n" % (
+                dd = "#!/bin/bash\nexec /usr/bin/ssh -N -T -%s %s:localhost:%s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -i \"%s\" -l reversessh %s -p %s\n" % (
                     reversetype,
                     data["port"],
                     remoteport,
@@ -515,6 +515,17 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                             fromuser="",
                             touser="",
                         )
+                if data["persistence"].lower() != "no":
+                    # Tunnels vers le même port restés ouverts (redémarrage de
+                    # l'agent) : ils occupent le port du relais et empêchent le
+                    # nouveau tunnel de l'ouvrir
+                    killed = subprocess.run(
+                        ["pkill", "-f", "%s:localhost:%s" % (data["port"], remoteport)]
+                    ).returncode == 0
+                    # Laisse au relais le temps de libérer le port
+                    # (ExitOnForwardFailure arrêterait le nouveau tunnel)
+                    if killed or data["persistence"] in objectxmpp.reversesshmanage:
+                        time.sleep(1)
                 result = subprocess.Popen(args)
                 if "persistence" in data and data["persistence"].lower() != "no":
                     objectxmpp.reversesshmanage[data["persistence"]] = str(result.pid)
