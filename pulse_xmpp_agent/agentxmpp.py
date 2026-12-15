@@ -68,7 +68,6 @@ from lib.networkinfo import (
 from lib.reverseport import reverse_port_ssh
 from lib.update_remote_agent import Update_Remote_Agent
 from lib.utils import (
-    DEBUGPULSE,
     DateTimebytesEncoderjson,
     Env,
     NetworkInfoxmpp,
@@ -245,6 +244,11 @@ else:
     # all non-Windows platforms are supporting ANSI escapes so we use them
     logging.StreamHandler.emit = add_coloring_to_emit_ansi(logging.StreamHandler.emit)
 
+# Short level names keep the level column aligned
+logging.addLevelName(logging.WARNING, "WARN")
+logging.addLevelName(logging.CRITICAL, "FATAL")
+# asyncio debug records (selector choice) are of no use in the agent log
+logging.getLogger("asyncio").setLevel(logging.INFO)
 
 logger = logging.getLogger()
 
@@ -286,8 +290,8 @@ class MUCBot(ClientXMPP):
         terminate_lock,
         alternatifconnection,
     ):
-        logging.debug(
-            "initialise agent xmpp  %s Type %s" % (conf.jidagent, conf.agenttype)
+        logger.debug(
+            "Initializing XMPP agent %s (type %s)", conf.jidagent, conf.agenttype
         )
 
         # object partage
@@ -315,6 +319,24 @@ class MUCBot(ClientXMPP):
         self.queueout = queueout
         self.presencectrlsubscribe = "unavailable"
         self.concurrentquickdeployments = {}
+
+        # slixmpp logs while ClientXMPP is built: its logger is set up first
+        format = "%(asctime)s - %(levelname)-5s - (XMPP) %(message)s"
+        formatter = logging.Formatter(format)
+
+        # update level log for slixmpp
+        handler_slixmpp = logging.getLogger("slixmpp")
+        handler_slixmpp.propagate = False
+        handler_slixmpp.setLevel(conf.log_level_slixmpp)
+
+        if not handler_slixmpp.handlers:
+            # propagate=False cuts slixmpp records from the root logger, and on
+            # Linux process_xmpp_agent only sets up a StreamHandler (no
+            # FileHandler), so the connection_lost/disconnect reason logged by
+            # slixmpp itself never reaches any file unless we open one here.
+            slixmpp_file_handler = logging.FileHandler(conf.logfile)
+            slixmpp_file_handler.setFormatter(formatter)
+            handler_slixmpp.addHandler(slixmpp_file_handler)
 
         ClientXMPP.__init__(self, jid.JID(conf.jidagent), conf.passwordconnection)
         laps_time_update_plugin = 3600
@@ -344,11 +366,6 @@ class MUCBot(ClientXMPP):
         # # root.setLevel(logging.DEBUG)
         root.addHandler(self.loghandler)
 
-        logging.getLogger("slixmpp").propagate = False
-
-        logging.debug(
-            "check connexion xmpp %ss" % laps_time_check_established_connection
-        )
         self.back_to_deploy = {}
         self.config = conf
         if not hasattr(self.config, "sub_logger"):
@@ -366,23 +383,6 @@ class MUCBot(ClientXMPP):
         # self.loghandler.activate_for_seconds( 180)
         self.ipconnection = self.config.Server
 
-        format = "%(asctime)s - %(levelname)s - (XMPP)%(message)s"
-        formatter = logging.Formatter(format)
-
-        # update level log for slixmpp
-        handler_slixmpp = logging.getLogger("slixmpp")
-        logger.debug("slixmpp log level is %s" % self.config.log_level_slixmpp)
-        handler_slixmpp.setLevel(self.config.log_level_slixmpp)
-
-        if not handler_slixmpp.handlers:
-            # propagate=False cuts slixmpp records from the root logger, and on
-            # Linux process_xmpp_agent only sets up a StreamHandler (no
-            # FileHandler), so the connection_lost/disconnect reason logged by
-            # slixmpp itself never reaches any file unless we open one here.
-            slixmpp_file_handler = logging.FileHandler(self.config.logfile)
-            slixmpp_file_handler.setFormatter(formatter)
-            handler_slixmpp.addHandler(slixmpp_file_handler)
-
         # _____________ verify network interface _____________
         # verifi si on a changer les interface pendant l'arret de l'agent.
         netfingerprintstart = createfingerprintnetwork()
@@ -392,15 +392,10 @@ class MUCBot(ClientXMPP):
             "INFOSTMP",
             "fingerprintnetwork",
         )
-        logging.debug("filename: %s" % filetempinfolibfingerprint)
         if os.path.exists(filetempinfolibfingerprint):
-            logging.debug(
-                "current fingerprint file %s"
-                % file_get_contents(filetempinfolibfingerprint)
-            )
             if netfingerprintstart != file_get_contents(filetempinfolibfingerprint):
-                logging.warning(
-                    "after start : registration must update the information in the xmpp tables."
+                logger.info(
+                    "Network interfaces changed while the agent was stopped, full registration forced"
                 )
                 self.force_full_registration()
         # ______________________________________________________
@@ -412,7 +407,6 @@ class MUCBot(ClientXMPP):
         # inventaire suite a 1 changement de reseau.
         # inventaire sera demander quand l'agent sera dans 1 mode moins transitoire.
         # CREATE MANAGE SCHEDULER
-        logging.debug("CREATION MANAGER PLUGINSCHEDULING")
         self.manage_scheduler = manage_scheduler(self)
         # Definition path directory plugin
         namelibplugins = "pluginsmachine"
@@ -431,13 +425,10 @@ class MUCBot(ClientXMPP):
             os.path.dirname(os.path.realpath(__file__)), "img_agent"
         )
         if os.path.isdir(self.img_agent):
-            logging.debug("deleting directory %s" % self.img_agent)
             try:
                 shutil.rmtree(self.img_agent)
             except Exception as e:
-                logging.error(
-                    "Cannot delete the directory %s : %s" % (self.img_agent, str(e))
-                )
+                logger.error("Cannot remove the agent image folder img_agent: %s", e)
 
         self.Update_Remote_Agentlist = Update_Remote_Agent(self.pathagent, True)
         self.descriptorimage = Update_Remote_Agent(self.img_agent)
@@ -493,31 +484,30 @@ class MUCBot(ClientXMPP):
                         os.path.join(self.img_agent, "agentversion"),
                     )
                 except Exception as e:
-                    logger.error(f"An error occurred while copying files: {e!s}")
+                    logger.error(
+                        "Cannot copy agent files to the agent image: %s", e
+                    )
             else:
-                logger.error("Your system is not supported.")
+                logger.error(
+                    "System %s not supported, agent image not created",
+                    sys.platform,
+                )
 
         # We update the descriptors now that the image is copied.
         self.descriptorimage = Update_Remote_Agent(self.img_agent)
 
         if self.config.updating != 1:
-            logging.debug("The updating configuration is set to 0")
-            logging.debug(
-                "We will not update the agent if a new version is available on the server"
-            )
+            logger.debug("Agent update disabled by configuration (updating)")
 
         if self.config.updatingplugins != 1:
-            logging.debug("The updatingplugins configuration is set to 0")
-            logging.debug(
-                "We will not update the plugins if new versions are available on the server"
-            )
+            logger.debug("Plugin update disabled by configuration (updatingplugins)")
 
         if (
             self.descriptorimage.get_fingerprint_agent_base()
             != self.Update_Remote_Agentlist.get_fingerprint_agent_base()
         ):
             self.agentupdating = True
-            logging.warning("Agent installed is different from agent on master.")
+            logger.warning("Running agent differs from the agent image")
 
         if self.config.agenttype in ["machine"]:
             # on appelle cette fonction toutes les 30 seconde
@@ -552,10 +542,11 @@ class MUCBot(ClientXMPP):
         if not testagentconf(self.config.agenttype):
             # We remove the fingerprint file
             pathfingerprint = os.path.join(Setdirectorytempinfo(), "fingerprintconf")
-            logger.error("configuration error del fingerprint %s" % pathfingerprint)
+            logger.error(
+                "Agent configuration is invalid, removing the configuration fingerprint"
+            )
             if os.path.isfile(pathfingerprint):
                 os.remove(pathfingerprint)
-                logger.error("configuration error del fingerprint %s" % pathfingerprint)
         self.agentsiveo = self.config.jidagentsiveo
 
         self.agentmaster = jid.JID("master@pulse")
@@ -708,7 +699,6 @@ class MUCBot(ClientXMPP):
         self.schedule("check reconf file", 300, self.checkreconf, repeat=True)
 
         if self.config.netchanging == 1:
-            logging.debug("Network Changing enable")
             if self.config.sched_check_network:
                 self.schedule(
                     "check network",
@@ -717,7 +707,7 @@ class MUCBot(ClientXMPP):
                     repeat=True,
                 )
         else:
-            logging.debug("Network Changing disable")
+            logger.debug("Network change detection disabled by configuration")
 
         if self.config.agenttype not in ["relayserver"]:
             self.schedule(
@@ -759,10 +749,8 @@ class MUCBot(ClientXMPP):
         if self.config.inventory_interval != 0:
             if self.config.inventory_interval < 3600:
                 self.config.inventory_interval = 3600
-                logging.warning("change minimun time cyclic inventory : 3600")
-                logging.warning(
-                    "we make sure that the time for "
-                    " the inventories is greater than or equal to 1 hour."
+                logger.warning(
+                    "Inventory interval below one hour, raised to 3600 seconds"
                 )
             if self.config.sched_check_inventory:
                 self.schedule(
@@ -772,7 +760,7 @@ class MUCBot(ClientXMPP):
                     repeat=True,
                 )
         else:
-            logging.debug("The cyclic inventory feature is disabled")
+            logger.debug("Cyclic inventory disabled by configuration")
 
         if self.config.agenttype not in ["relayserver"]:
             if self.config.sched_session_reload:
@@ -810,17 +798,18 @@ class MUCBot(ClientXMPP):
         self.add_event_handler("changed_subscription", self.changed_subscription)
 
         self.RSA = MsgsignedRSA(self.boundjid.user)
-        logger.info("The version of the agent is %s" % self.version_agent())
+        logger.info(
+            "Agent %s version %s", self.boundjid.bare, self.version_agent()
+        )
 
         if sys.platform.startswith("win"):
             result = win32api.SetConsoleCtrlHandler(self._CtrlHandler, 1)
             if result == 0:
-                logger.debug(
-                    "Could not SetConsoleCtrlHandler (error %r)"
-                    % win32api.GetLastError()
+                logger.warning(
+                    "Cannot set the console control handler (error %r)",
+                    win32api.GetLastError(),
                 )
             else:
-                logger.debug("Set handler for console events.")
                 self.is_set = True
         elif sys.platform.startswith("linux"):
             signal.signal(signal.SIGINT, self.signal_handler)
@@ -925,7 +914,12 @@ class MUCBot(ClientXMPP):
                 try:
                     shutil.copy(source_file, target_file)
                 except Exception as e:
-                    logger.error(f"An error occurred while copying files: {e!s}")
+                    logger.error(
+                        "Failed to copy agent file %s to %s: %s",
+                        file_agent,
+                        target_dir,
+                        e,
+                    )
 
     def iqsendpulse(self, to, datain, timeout=900, sessionid=None):
         """
@@ -942,16 +936,14 @@ class MUCBot(ClientXMPP):
             errortext = iq["error"]["text"]
             if "User already exists" in errortext:
                 # ce n'est pas 1 erreur iq
-                logger.warning("User already exists")
                 return
             ret = '{"err" : "%s"}' % errortext
-            logger.error("IQ error : %s" % ret)
+            logger.error("IQ %s from %s returned an error: %s", iq["id"], iq["from"], errortext)
 
     def _custom_xep_get(self, iq):
         def reply_result(iq, result_str_base64):
             # warning encodage et decodage base64 se fait sur du bytes.
             # ici convertit en str pour etre inclut au message.
-            logger.debug("reply iq")
             iq["type"] = "result"
             iq["to"] = iq["from"]
             iq["from"] = self.boundjid.bare
@@ -965,7 +957,6 @@ class MUCBot(ClientXMPP):
         def reply_error(iq, str_message_erreur):
             # warning encodage et decodage base64 se fait sur du bytes.
             # ici convertit en str pour etre inclut au message.
-            logger.debug("reply error")
             iq["type"] = "error"
             iq["to"] = iq["from"]
             iq["from"] = self.boundjid.bare
@@ -978,7 +969,6 @@ class MUCBot(ClientXMPP):
                         z.tag = "{%s}data" % messageerror
                 iq.send()
 
-        logger.debug("traitement de iq get custom_xep")
         for child in iq.xml:
             if child.tag.endswith("query"):
                 # select data element query
@@ -988,28 +978,33 @@ class MUCBot(ClientXMPP):
                     try:
                         data = base64.b64decode(data)
                     except Exception as e:
-                        logger.error("_custom_xep_get :decodage erreur : %s" % str(e))
-                        logger.error("\n%s" % (traceback.format_exc()))
-                        logger.error("xml recv : %s " % str(e))
+                        logger.exception(
+                            "Failed to decode custom IQ %s from %s",
+                            iq["id"],
+                            iq["from"],
+                        )
                         return
                     try:
                         # traitement de la function
                         # result json str
-                        logger.debug(" traitement iq get [session %s]" % iq["id"])
                         result = dispach_iq_command(self, data)
                         try:
                             result = convert.encode_to_string_base64(result)
                             reply_result(iq, result)
                         except Exception as e:
-                            logger.error(
-                                "_custom_xep_get : encode base64 : %s" % str(e)
+                            logger.exception(
+                                "Failed to encode the answer to custom IQ %s from %s",
+                                iq["id"],
+                                iq["from"],
                             )
-                            logger.error("\n%s" % (traceback.format_exc()))
                             reply_error(iq, str(e))
                             return ""
                     except Exception as e:
-                        logger.error("_custom_xep_get : error command : %s" % str(e))
-                        logger.error("\n%s" % (traceback.format_exc()))
+                        logger.exception(
+                            "Failed to process custom IQ %s from %s",
+                            iq["id"],
+                            iq["from"],
+                        )
                         self.reply_error(iq, str(e))
                         return
 
@@ -1053,11 +1048,10 @@ class MUCBot(ClientXMPP):
         """
         # master@pulse/MASTER dev-deb12-2.zb0@pulse
         if str(iq["from"]) == self.boundjid.bare or iq["query"] != "custom_xep":
-            logger.debug("PAs de traitement de cet handler")
             return
         # traitement de iq
         if iq["type"] == "get":
-            logger.debug("GET Traitement iq custom siveo")
+            logger.debug("Custom IQ %s received from %s", iq["id"], iq["from"])
             self._custom_xep_get(iq)
 
     def _custom_xep_get(self, iq):
@@ -1083,7 +1077,6 @@ class MUCBot(ClientXMPP):
         def reply_result(iq, result_str_base64):
             # warning encodage et decodage base64 se fait sur du bytes.
             # ici convertit en str pour etre inclut au message.
-            logger.debug("reply iq")
             iq["type"] = "result"
             iq["to"] = iq["from"]
             iq["from"] = self.boundjid.bare
@@ -1097,7 +1090,6 @@ class MUCBot(ClientXMPP):
         def reply_error(iq, str_message_erreur):
             # warning encodage et decodage base64 se fait sur du bytes.
             # ici convertit en str pour etre inclut au message.
-            logger.debug("reply error")
             iq["type"] = "error"
             iq["to"] = iq["from"]
             iq["from"] = self.boundjid.bare
@@ -1110,7 +1102,6 @@ class MUCBot(ClientXMPP):
                         z.tag = "{%s}data" % messageerror
                 iq.send()
 
-        logger.debug("processing of iq get custom xep")
         for child in iq.xml:
             if child.tag.endswith("query"):
                 # select data element query
@@ -1120,28 +1111,33 @@ class MUCBot(ClientXMPP):
                     try:
                         data = base64.b64decode(data)
                     except Exception as e:
-                        logger.error("_custom_xep_get : decoding error : %s" % str(e))
-                        logger.error("\n%s" % (traceback.format_exc()))
-                        logger.error("xml recv : %s " % str(e))
+                        logger.exception(
+                            "Failed to decode custom IQ %s from %s",
+                            iq["id"],
+                            iq["from"],
+                        )
                         return
                     try:
                         # traitement de la function
                         # result json str
-                        logger.debug("iq get treatment [session %s]" % iq["id"])
                         result = dispach_iq_command(self, data)
                         try:
                             result = convert.encode_to_string_base64(result)
                             reply_result(iq, result)
                         except Exception as e:
-                            logger.error(
-                                "_custom_xep_get : encode base64 : %s" % str(e)
+                            logger.exception(
+                                "Failed to encode the answer to custom IQ %s from %s",
+                                iq["id"],
+                                iq["from"],
                             )
-                            logger.error("\n%s" % (traceback.format_exc()))
                             reply_error(iq, str(e))
                             return ""
                     except Exception as e:
-                        logger.error("_custom_xep_get : error command : %s" % str(e))
-                        logger.error("\n%s" % (traceback.format_exc()))
+                        logger.exception(
+                            "Failed to process custom IQ %s from %s",
+                            iq["id"],
+                            iq["from"],
+                        )
                         self.reply_error(iq, str(e))
                         return
 
@@ -1151,17 +1147,18 @@ class MUCBot(ClientXMPP):
         il relit la conf...
         """
         self.brestartbot = True  # boucle reinitialise.
-        logger.debug(
-            "We restart the medulla agent for the machine %s" % self.boundjid.user
-        )
+        logger.info("Restarting XMPP session of agent %s", self.boundjid.user)
         # self.demandeRestartBot_bool = True
         self.disconnect(wait=wait)
 
     def handle_disconnected(self, data):
-        logger.debug(f"handle_disconnected {self.server_address} reason={data!r}")
+        logger.info(
+            "Disconnected from relay %s, reason %r",
+            ":".join(str(x) for x in self.server_address),
+            data,
+        )
         with terminate_lock:
             if self.shared_dict.get("terminate"):
-                logger.debug("handle_disconnected TERMINATE")
                 if sys.platform.startswith("win"):
                     try:
                         # TODO_REMOVABLE: Send terminate to legacy named pipe server.
@@ -1181,8 +1178,10 @@ class MUCBot(ClientXMPP):
                         win32file.WriteFile(fileHandle, "terminate")
                         fileHandle.Close()
                         time.sleep(2)
-                    except Exception:
-                        logger.error("\n%s" % (traceback.format_exc()))
+                    except Exception as e:
+                        logger.debug(
+                            "Interface change named pipe not released at stop: %s", e
+                        )
                 self.loop.stop()
                 return
         #
@@ -1214,8 +1213,11 @@ class MUCBot(ClientXMPP):
             self.config.confdomain = str(arsconnection).split("@")[1].split("/")[0]
         except BaseException:
             self.config.confdomain = str(serverjid)
-        logger.debug(
-            f"Rewriting cluster.ini file: {self.config.Port} {ipfromdns(self.config.Server)} {arsconnection} {self.config.guacamole_baseurl}"
+        logger.info(
+            "Switching to relay %s (%s:%s)",
+            arsconnection,
+            ipfromdns(self.config.Server),
+            self.config.Port,
         )
         changeconnection(
             conffilename(self.config.agenttype),
@@ -1250,8 +1252,11 @@ class MUCBot(ClientXMPP):
         self.loop.stop()
 
     def handle_connection_failed(self, data):
-        logger.debug(f"handle_connection_failed {self.server_address} - data: {data}")
-        logger.error(f"Connection failed to {self.server_address}: {data}")
+        logger.warning(
+            "Connection to relay %s failed: %s",
+            ":".join(str(x) for x in self.server_address),
+            data,
+        )
         self.disconnect()
 
     def handle_connecting(self, data):
@@ -1261,7 +1266,11 @@ class MUCBot(ClientXMPP):
 
     def handle_connected(self, data):
         self.demandeRestartBot_bool = False
-        logger.info(f"connected {self.server_address}")
+        logger.info(
+            "Connected to relay %s as %s",
+            ":".join(str(x) for x in self.server_address),
+            self.boundjid.bare,
+        )
         with terminate_lock:
             if self.shared_dict["reconnect"] == True:
                 pass
@@ -1300,7 +1309,7 @@ class MUCBot(ClientXMPP):
         Returns:
             None
         """
-        logger.debug("Quit Application")
+        logger.info("Agent stop requested")
 
         self.queue_read_event_from_command.put("quit")
         # termine server kiosk
@@ -1333,7 +1342,6 @@ class MUCBot(ClientXMPP):
         with terminate_lock:
             self.shared_dict["terminate"] = True
         self.startdata = -1
-        logger.debug("byby session xmpp")
         loop1 = asyncio.get_event_loop()
         loop1.stop()
 
@@ -1361,20 +1369,26 @@ class MUCBot(ClientXMPP):
         resp["register"]["password"] = self.password
         try:
             await resp.send()
-            logger.info("Account created for %s!" % self.boundjid)
+            logger.info("XMPP account created for %s", self.boundjid)
         except IqError as e:
-            logger.debug("Could not register account: %s" % e.iq["error"]["text"])
+            if "User already exists" in e.iq["error"]["text"]:
+                logger.debug("XMPP account already exists")
+            else:
+                logger.debug(
+                    "XMPP account not created: %s", e.iq["error"]["text"]
+                )
         except IqTimeout:
-            logger.error("Could not register account No response from server.")
+            logger.error(
+                "XMPP account registration got no response from server, disconnecting"
+            )
             self.disconnect()
 
     def check_subscribe(self):
-        if self.presencectrlsubscribe != "available":
+        if self.presencectrlsubscribe == "available":
             logger.debug(
-                "no subscribe change received. we do not start 1 recording [%s]"
-                % (self.sub_subscribe)
+                "Substitute %s is available again, registering",
+                self.sub_subscribe,
             )
-        else:
             self.presencectrlsubscribe = "unavailable"
             self.update_plugin()
 
@@ -1391,12 +1405,7 @@ class MUCBot(ClientXMPP):
             directory_file, "BOOL_FILE_CONTROL_WATCH_DOG"
         )
         pidprocess = "process %s :(%s)" % (os.getpid(), str(datetime.now()))
-        logger.debug("creation %s [pid %s]" % (BOOL_FILE_CONTROL_WATCH_DOG, pidprocess))
         file_put_contents(BOOL_FILE_CONTROL_WATCH_DOG, pidprocess)
-
-        logger.debug(
-            "creation BOOL_FILE_CONTROL_WATCH_DOG in %s" % BOOL_FILE_CONTROL_WATCH_DOG
-        )
 
     def QDeployfile(self):
         """
@@ -1461,7 +1470,9 @@ class MUCBot(ClientXMPP):
                     )
                     grafcet(self, data)
             except:
-                logger.error("\n%s" % (traceback.format_exc()))
+                logger.exception(
+                    "Failed to abort the deployment waiting for a user answer in %s", t
+                )
             finally:
                 os.remove(filenamejson)
 
@@ -1519,8 +1530,9 @@ class MUCBot(ClientXMPP):
                             grafcet(self, data)
                             os.remove(filenamejson)
                         except:
-                            logger.error(
-                                "\nResumption deploy %s" % (traceback.format_exc())
+                            logger.exception(
+                                "Failed to resume deployment %s after the restart",
+                                detection[4],
                             )
                     else:
                         try:
@@ -1539,16 +1551,19 @@ class MUCBot(ClientXMPP):
                             grafcet(self, data)
                             os.remove(filenamejson)
                         except:
-                            logger.error(
-                                "\nABORT DEPLOYMENT SHUTDOWN %s"
-                                % (traceback.format_exc())
+                            logger.exception(
+                                "Failed to abort deployment %s, outside its deployment window after the restart",
+                                detection[4],
                             )
                 else:
-                    logger.error("We are not in the interval yet")
+                    logger.debug(
+                        "Deployment file %s is not due yet, resumption stopped", t
+                    )
                     break
             except:
-                logger.error(
-                    "reinjection deploy protected\n%s" % (traceback.format_exc())
+                logger.exception(
+                    "Failed to resume the deployment of file %s, file renamed with prefix error_session_grafcet",
+                    t,
                 )
                 os.rename(
                     filenamejson,
@@ -1587,33 +1602,30 @@ class MUCBot(ClientXMPP):
                 enddate = float(datainfo.get("enddate", timecurrent + 3600))
 
                 if stardate <= timecurrent <= enddate:
-                    logging.debug("Current time is within the deployment window.")
-
                     # Timeloop verification before relaunching the grafcet
                     sequence = datainfo.get("descriptor", {}).get("sequence", [])
                     for step in sequence:
                         if "timeloop" in step:
                             timeloop = step["timeloop"]
-                            logging.debug(f"Timeloop duration: {timeloop} seconds")
 
                             if time_elapsed >= timeloop:
+                                logging.debug(
+                                    "User did not answer within %s s, deployment of file %s resumed",
+                                    timeloop,
+                                    t,
+                                )
                                 grafcet(self, data)
                                 os.remove(filenamejson)
                             else:
                                 remaining_time = timeloop - time_elapsed
-                                logging.debug(
-                                    f"Remaining time before relaunching grafcet: {remaining_time} seconds. Skipping to next."
-                                )
                                 continue
-                        else:
-                            logging.debug(
-                                "No timeloop found, relaunching grafcet immediately."
-                            )
                 else:
-                    logging.error("We are not in the interval yet.")
                     break
             except Exception as e:
-                logging.error(f"Error processing file {e}: {traceback.format_exc()}")
+                logging.exception(
+                    "Failed to resume the deployment of file %s, file renamed with prefix error_session_grafcet_",
+                    t,
+                )
                 os.rename(
                     filenamejson,
                     os.path.join(
@@ -1631,9 +1643,8 @@ class MUCBot(ClientXMPP):
         )
         if os.path.isfile(fileextern):
             aa = file_get_contents(fileextern).strip()
-            logging.info("cmd externe : %s " % aa)
+            logging.info("Command %s received from the file cmdexterne", aa)
             if aa.startswith("inventory"):
-                logging.info("send inventory")
                 self.handleinventory()
             os.remove(fileextern)
 
@@ -1720,7 +1731,6 @@ class MUCBot(ClientXMPP):
             # request the recv message
             recv_msg_from_kiosk = client_socket.recv(4096)
             if len(recv_msg_from_kiosk) != 0:
-                print(f"Received {recv_msg_from_kiosk}")
                 datasend = {
                     "action": "resultkiosk",
                     "sessionid": getRandomName(6, "kioskGrub"),
@@ -1735,7 +1745,7 @@ class MUCBot(ClientXMPP):
                 try:
                     result = json.loads(msg)
                 except ValueError as e:
-                    logger.error("Message socket is not json correct : %s" % (str(e)))
+                    logger.error("Kiosk message ignored, invalid JSON: %s", e)
                     return
                 if "uuid" in result:
                     datasend["data"]["uuid"] = result["uuid"]
@@ -1765,10 +1775,8 @@ class MUCBot(ClientXMPP):
                             # Send pong message
                             self.kiosk_presence = "True"
                             self.send_pong_to_kiosk()
-                            logging.getLogger().debug("Sendback pong message to kiosk")
                         elif result["type"] == "pong":
                             # Set the kiosk_presence variable to True
-                            logging.getLogger().debug("Receive pong message from kiosk")
                             self.kiosk_presence = "True"
 
                         else:
@@ -1796,9 +1804,13 @@ class MUCBot(ClientXMPP):
                             )
                             if "type" in result:
                                 if result["type"] == "info":
-                                    logging.getLogger().info(result["message"])
+                                    logging.getLogger().info(
+                                        "Kiosk reports: %s", result["message"]
+                                    )
                                 elif result["type"] == "warning":
-                                    logging.getLogger().warning(result["message"])
+                                    logging.getLogger().warning(
+                                        "Kiosk reports: %s", result["message"]
+                                    )
                     elif result["action"] == "notifysyncthing":
                         datasend["action"] = "notifysyncthing"
                         datasend["sessionid"] = getRandomName(6, "syncthing")
@@ -1806,22 +1818,23 @@ class MUCBot(ClientXMPP):
                     else:
                         # bad action
                         logging.getLogger().warning(
-                            "this action is not taken into account : %s"
-                            % result["action"]
+                            "Unknown action %s received from the kiosk, ignored",
+                            result["action"],
                         )
                         return
                     # call plugin on master
                     self.send_message_to_master(datasend)
         except Exception as e:
-            logging.error("message to kiosk server : %s" % str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+            logging.exception("Failed to handle a message received from the kiosk")
         finally:
             client_socket.close()
 
     def established_connection(self):
         """check connection xmppmaster"""
         if not connection_established(self.config.Port):
-            logger.info("RESTART AGENT lost Connection")
+            logger.warning(
+                "No established connection to the relay on port %s", self.config.Port
+            )
             self.restartBot()
 
     def reloaddeploy(self):
@@ -1835,7 +1848,8 @@ class MUCBot(ClientXMPP):
             # le deploiement est treminée pour cette session.
             self.managefifo.delsessionfifo(sessionid)
             logging.warning(
-                "stop deploy session %s (deployment slot has passed)" % sessionid
+                "Queued deployment %s abandoned, its deployment window has passed",
+                sessionid,
             )
             self.xmpplog(
                 '<span class="log_err">Deployment error in fifo : '
@@ -1887,24 +1901,18 @@ class MUCBot(ClientXMPP):
             )
 
         if self.managefifo.getcount() != 0:
-            logger.debug(
-                "FIFO DEPLOY %s level charge %s"
-                " concurent deploy max %s"
-                % (
-                    self.managefifo.getcount(),
-                    self.levelcharge["charge"],
-                    self.config.concurrentdeployments,
-                )
-            )
-
             if self.levelcharge["charge"] < self.config.concurrentdeployments:
                 nbresource = (
                     self.config.concurrentdeployments - self.levelcharge["charge"]
                 )
-                logger.debug("Possible Slot deploy %s" % nbresource)
                 for Slot in range(nbresource):
                     if self.managefifo.getcount() != 0:
                         data = self.managefifo.getfifo()
+                        logger.debug(
+                            "Queued deployment %s started, %s still in the queue",
+                            data["sessionid"],
+                            self.managefifo.getcount(),
+                        )
                         datasend = {
                             "action": data["action"],
                             "sessionid": data["sessionid"],
@@ -1939,7 +1947,7 @@ class MUCBot(ClientXMPP):
         self.levelcharge["charge"] = len(self.levelcharge["machinelist"])
 
     def signal_handler(self, signal, frame):
-        logger.debug("CTRL-C EVENT")
+        logger.debug("Interrupt signal received")
         global signalint
         signalint = True
         msgevt = {
@@ -1960,7 +1968,8 @@ class MUCBot(ClientXMPP):
         target_modules_file = "/opt/medulla/SIGHUP_DEV_TARGETS"
         if not os.path.exists(dev_mode_file):
             logger.warning(
-                "SIGHUP received but SIGHUP_DEV_MODE flag not found - ignoring (production mode)"
+                "SIGHUP signal ignored, development mode file %s is missing",
+                dev_mode_file,
             )
             return
 
@@ -1992,7 +2001,7 @@ class MUCBot(ClientXMPP):
                     ]
                     if unknown:
                         logger.warning(
-                            "SIGHUP: Ignored unknown targets from %s: %s",
+                            "Modules not allowed for reload on SIGHUP ignored in %s: %s",
                             target_modules_file,
                             ", ".join(unknown),
                         )
@@ -2000,39 +2009,29 @@ class MUCBot(ClientXMPP):
                         modules_to_reload = selected
                     else:
                         logger.warning(
-                            "SIGHUP: No valid targets found in %s - using default module set",
+                            "No module allowed for reload on SIGHUP in %s, default modules used",
                             target_modules_file,
                         )
-                else:
-                    logger.debug(
-                        "SIGHUP: Target file %s is empty - using default module set",
-                        target_modules_file,
-                    )
             except Exception:
-                logger.error(
-                    "SIGHUP: Failed to parse %s - using default module set",
+                logger.exception(
+                    "Failed to read %s, default modules reloaded on SIGHUP",
                     target_modules_file,
-                    exc_info=True,
                 )
 
-        logger.info(
-            "SIGHUP EVENT: Reloading development modules (DEV MODE ONLY): %s",
-            ", ".join(modules_to_reload),
-        )
         reloaded_count = 0
         for module_name in modules_to_reload:
             try:
                 module_ref = importlib.import_module(module_name)
                 importlib.reload(module_ref)
-                logger.info("✓ Reloaded %s", module_name)
                 reloaded_count += 1
             except Exception:
-                logger.error("SIGHUP: Error reloading %s", module_name, exc_info=True)
+                logger.exception("Failed to reload module %s on SIGHUP", module_name)
 
         logger.info(
-            "SIGHUP: Module reload completed (%s/%s)",
+            "SIGHUP signal received, %s of %s development modules reloaded: %s",
             reloaded_count,
             len(modules_to_reload),
+            ", ".join(modules_to_reload),
         )
 
     def send_message_subcripted_agent(self, msg):
@@ -2061,28 +2060,28 @@ class MUCBot(ClientXMPP):
             if evt == win32con.CTRL_SHUTDOWN_EVENT:
                 msgevt["data"]["event"] = "SHUTDOWN_EVENT"
                 self.send_message_to_master(msgevt)
-                logger.debug("CTRL_SHUTDOWN EVENT")
+                logger.info("Windows shutdown event received")
                 signalint = True
                 return True
             if evt == win32con.CTRL_LOGOFF_EVENT:
                 msgevt["data"]["event"] = "LOGOFF_EVENT"
                 self.send_message_to_master(msgevt)
-                logger.debug("CTRL_LOGOFF EVENT")
+                logger.debug("Windows logoff event received")
                 return True
             if evt == win32con.CTRL_BREAK_EVENT:
                 msgevt["data"]["event"] = "BREAK_EVENT"
                 self.send_message_to_master(msgevt)
-                logger.debug("CTRL_BREAK EVENT")
+                logger.debug("Windows console break event received")
                 return True
             if evt == win32con.CTRL_CLOSE_EVENT:
                 msgevt["data"]["event"] = "CLOSE_EVENT"
                 self.send_message_to_master(msgevt)
-                logger.debug("CTRL_CLOSE EVENT")
+                logger.debug("Windows console close event received")
                 return True
             if evt == win32con.CTRL_C_EVENT:
                 msgevt["data"]["event"] = "CTRL_C_EVENT"
                 self.send_message_to_master(msgevt)
-                logger.debug("CTRL-C EVENT")
+                logger.debug("Windows console interrupt event received")
                 signalint = True
                 self.quit_application(wait=3)
                 return True
@@ -2110,7 +2109,7 @@ class MUCBot(ClientXMPP):
         try:
             dataobj = json.loads(event)
         except Exception as e:
-            logging.error("bad struct jsopn Message console %s : %s " % (event, str(e)))
+            logging.error("Console message ignored, invalid JSON: %s", e)
             q.put("bad struct jsopn Message console %s : %s " % (event, str(e)))
         # cette liste contient les function directement appelable depuis
         # console.
@@ -2152,7 +2151,7 @@ class MUCBot(ClientXMPP):
                     dataerreur,
                 )
         else:
-            logging.error("action missing in json Message console %s" % (dataobj))
+            logging.error("Console message ignored, it has no action")
             q.put("action missing in jsopn Message console %s" % (dataobj))
             return
 
@@ -2168,58 +2167,45 @@ class MUCBot(ClientXMPP):
                 try:
                     self.ban_deploy_sessionid_list.remove(sessionidban)
                 except Exception as e:
-                    logger.warning(str(e))
+                    logger.debug(
+                        "Banned deployment session %s was already removed from the list",
+                        sessionidban,
+                    )
 
     def schedulerfunction(self):
         self.manage_scheduler.process_on_event()
 
     def presence_subscribe(self, presence):
         if presence["from"].bare != self.boundjid.bare:
-            logger.info(
-                "********** presence_subscribe %s %s"
-                % (presence["from"], presence["type"])
-            )
+            logger.debug("%s asks to subscribe", presence["from"])
 
     def presence_subscribed(self, presence):
         if presence["from"].bare != self.boundjid.bare:
-            logger.info(
-                "********** presence_subscribed %s %s"
-                % (presence["from"], presence["type"])
-            )
+            logger.debug("%s accepted the subscription", presence["from"])
 
     def changed_subscription(self, presence):
-        if presence["from"].bare != self.boundjid.bare:
-            logger.info(
-                "********** changed_subscription %s %s"
-                % (presence["from"], presence["type"])
-            )
+        pass
 
     def presence_unavailable(self, presence):
         if presence["from"].bare != self.boundjid.bare:
-            logger.info(
-                "********** presence_unavailable %s %s"
-                % (presence["from"], presence["type"])
-            )
+            if presence["from"].bare == self.sub_subscribe.bare:
+                logger.info("Substitute %s is unavailable", presence["from"])
+            else:
+                logger.debug("%s is unavailable", presence["from"])
 
     def presence_available(self, presence):
         if presence["from"].bare != self.boundjid.bare:
-            logger.info(
-                "********** presence_available %s %s"
-                % (presence["from"], presence["type"])
-            )
+            if presence["from"].bare == self.sub_subscribe.bare:
+                logger.info("Substitute %s is available", presence["from"])
+            else:
+                logger.debug("%s is available", presence["from"])
             self.unsubscribe_agent()
 
     def presence_unsubscribe(self, presence):
-        logger.info(
-            "**********   presence_unsubscribe %s %s"
-            % (presence["from"], presence["type"])
-        )
+        logger.debug("%s asks to unsubscribe", presence["from"])
 
     def presence_unsubscribed(self, presence):
-        logger.info(
-            "**********   presence_unsubscribed %s %s"
-            % (presence["from"], presence["type"])
-        )
+        logger.debug("%s ended the subscription", presence["from"])
         self.get_roster()
 
     async def changed_status(self, presence):
@@ -2228,21 +2214,20 @@ class MUCBot(ClientXMPP):
         from ejabberd when the state of an affiliated agent changes.
         """
         frommsg = jid.JID(presence["from"])
-        logger.info(
-            "**********   changed_status %s %s" % (presence["from"], presence["type"])
-        )
         if frommsg.bare == self.boundjid.bare and presence["type"] == "available":
-            logger.debug("Machine available for registration")
+            logger.debug("Agent is available, registering")
             self.update_plugin()
             self.presencectrlsubscribe = "available"
-            logger.debug("Machine available for registration")
             self.subscribe_initialisation()
         elif frommsg.bare == self.sub_subscribe:
             if (
                 self.presencectrlsubscribe != presence["type"]
                 and presence["type"] != "available"
             ):
-                logger.warning("Subscription [%s] ON to OFF" % self.sub_subscribe)
+                logger.warning(
+                    "Substitute %s is no longer available",
+                    self.sub_subscribe,
+                )
             self.presencectrlsubscribe = presence["type"]
 
     def unsubscribe_agent(self):
@@ -2250,31 +2235,22 @@ class MUCBot(ClientXMPP):
             for t in self.client_roster:
                 if t == self.boundjid.bare or t in [self.sub_subscribe]:
                     continue
-                logger.info("Unsubscribe agent %s" % t)
+                logger.debug("Removing %s from roster", t)
                 self.send_presence(pto=t, ptype="unsubscribe")
                 self.update_roster(t, subscription="remove")
         except Exception:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception("Cannot clean roster")
 
         if self.sub_subscribe not in self.client_roster:
             self.send_presence(pto=self.sub_subscribe, ptype="subscribe")
             self.get_roster()
 
     def subscribe_initialisation(self):
-        logger.debug("subscribe_initialisation agent %s" % self.sub_subscribe)
         self.unsubscribe_agent()
-        if self.sub_subscribe not in list(self.client_roster.keys()):
-            logger.warning(
-                "Subscription [%s] is not yet in the roster %s"
-                % (self.sub_subscribe, list(self.client_roster.keys()))
-            )
-        logger.info(
-            "%s roster is %s configured substitute is %s"
-            % (
-                self.config.agenttype,
-                list(self.client_roster.keys()),
-                self.sub_subscribe,
-            )
+        logger.debug(
+            "Roster is %s, subscription substitute is %s",
+            list(self.client_roster.keys()),
+            self.sub_subscribe,
         )
         self.xmpplog(
             "%s roster is %s configured substitute is %s"
@@ -2311,20 +2287,17 @@ class MUCBot(ClientXMPP):
                 self.sockxmpp = self.transport.get_extra_info("socket")
                 if self.sockxmpp:
                     local_ip = self.sockxmpp.getsockname()[0]
-                    logger.debug(
-                        f"Adresse IP locale récupérée depuis le transport : {local_ip}"
-                    )
                     return local_ip
         except Exception as e:
-            logger.error(f"Erreur dans _get_local_ip_from_transport : {e}")
+            logger.debug("Cannot read local ip from XMPP transport: %s", e)
         return None
 
     async def start(self, event):
         self.local_ip = self._get_local_ip_from_transport()
         if hasattr(self, "sockxmpp") and self.sockxmpp is not None:
-            logger.info("local ip xmpp %s" % self.local_ip)
+            logger.debug("Local ip used for XMPP is %s", self.local_ip)
         else:
-            logger.error("local ip xmpp non determine")
+            logger.warning("Local ip used for XMPP cannot be determined")
         self.send_presence()
         await self.get_roster()
         # send iq to subscribe
@@ -2337,10 +2310,9 @@ class MUCBot(ClientXMPP):
         if self.config.agenttype in ["relayserver"]:
             try:
                 if self.config.public_ip_relayserver != "":
-                    logging.log(
-                        DEBUGPULSE,
-                        "Attribution ip public by configuration for ipconnexion: [%s]"
-                        % self.config.public_ip_relayserver,
+                    logger.debug(
+                        "Relay public ip %s taken from configuration for the connection",
+                        self.config.public_ip_relayserver,
                     )
                     self.ipconnection = self.config.public_ip_relayserver
             except Exception:
@@ -2429,16 +2401,13 @@ class MUCBot(ClientXMPP):
                 )
             except ValueError:
                 logger.warning(
-                    "A deferred event is already scheduled for %s, skipping duplicate"
-                    % pluginname["descriptor"]["action"]
+                    "Plugin %s is already scheduled to run, duplicate request ignored",
+                    pluginname["descriptor"]["action"],
                 )
             except Exception:
-                logger.error(
-                    "An error occured while calling the function call_plugin_differed for %s."
-                    % pluginname["descriptor"]["action"]
-                )
-                logger.error(
-                    "We encountered the backtrace: \n%s" % (traceback.format_exc())
+                logger.exception(
+                    "Failed to schedule the deferred run of plugin %s",
+                    pluginname["descriptor"]["action"],
                 )
 
     def call_plugin_deffered_mode(self, *args, **kwargs):
@@ -2454,12 +2423,7 @@ class MUCBot(ClientXMPP):
                 newparams["errordescriptor"],
             )
         except Exception:
-            logger.error(
-                "An error occured whild calling the function call_plugin_deffered_mode."
-            )
-            logger.error(
-                "We encountered the backtrace: \n%s" % (traceback.format_exc())
-            )
+            logger.exception("Failed to run a plugin scheduled at startup")
 
     def send_message_agent(
         self, mto, mbody, msubject=None, mtype=None, mhtml=None, mfrom=None, mnick=None
@@ -2480,7 +2444,9 @@ class MUCBot(ClientXMPP):
                 try:
                     q.put(json.dumps(mbody), True, 10)
                 except Exception:
-                    logger.error("Impossible to add in the queue")
+                    logger.error(
+                        "Message for the console lost, its queue did not accept it within 10 s"
+                    )
 
     def logtopulse(self, text, type="noset", sessionname="", priority=0, who=""):
         if who == "":
@@ -2625,23 +2591,45 @@ class MUCBot(ClientXMPP):
             dataobj = self.searchInfoMachine()
             if dataobj is None:
                 logger.error(
-                    "IMPOSSIBLE SEND REGISTRATION to %s" % self.sub_registration
+                    "Registration not sent to %s: machine information could not be collected",
+                    self.sub_registration,
                 )
                 return
 
-            logging.log(
-                DEBUGPULSE,
-                "SEND REGISTRATION XMPP to %s"
-                % self.sub_registration
-            )
-            logger.debug("Registration info: \n%s", json.dumps(dataobj, indent=4))
+            logger.info("Registration sent to %s", self.sub_registration)
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "Registration of machine %s, ip %s, mac %s, relay %s, agent version %s",
+                    dataobj.get("machine"),
+                    dataobj.get("xmppip"),
+                    dataobj.get("xmppmacaddress"),
+                    dataobj.get("deployment"),
+                    dataobj.get("versionagent"),
+                )
+                logger.debug(
+                    "Machine identity sent to %s for registration:\n%s",
+                    self.sub_registration,
+                    json.dumps(
+                        {
+                            k: (
+                                "<base64, %d chars>" % len(str(v))
+                                if k == "completedatamachine"
+                                else v
+                            )
+                            for k, v in dataobj.items()
+                            if k != "baseurlguacamole"
+                        },
+                        indent=4,
+                        sort_keys=True,
+                    ),
+                )
 
             setgetcountcycle()
             self.send_message(
                 mto=self.sub_registration, mbody=json.dumps(dataobj), mtype="chat"
             )
         except Exception:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception("Failed to send the registration to %s", self.sub_registration)
 
     def call_asynchrome_function_plugin(
         self, nameplugin, differed=0, data=None, sessionid=None
@@ -2723,7 +2711,11 @@ class MUCBot(ClientXMPP):
             self.back_to_deploy = {}
         cleanbacktodeploy(self)
         for i in self.session.sessiondata:
-            logger.debug("DEPLOYMENT AFTER RESTART OU RESTART BOT")
+            logger.info(
+                "Session %s resumed after the restart, plugin %s called again",
+                i.sessionid,
+                i.datasession["action"],
+            )
             msg = {"from": self.boundjid.bare, "to": self.boundjid.bare}
             call_plugin(
                 i.datasession["action"],
@@ -2750,10 +2742,7 @@ class MUCBot(ClientXMPP):
                 mtype="chat",
             )
         except Exception as e:
-            logging.error(
-                "message log to '%s/MASTER': %s " % (self.agentmaster, str(e))
-            )
-            logger.error("\n%s" % (traceback.format_exc()))
+            logging.exception("Failed to send a log message to %s/MASTER", self.agentmaster)
             return
 
     def handlereprise_evenement(self):
@@ -2817,11 +2806,7 @@ class MUCBot(ClientXMPP):
             if os.path.isfile(namefilebool):
                 break
             time.sleep(2)
-        logging.log(
-            DEBUGPULSE,
-            "A new configuration has been detected on %s. We will reconfigure it."
-            % self.boundjid.user,
-        )
+        logger.info("Reconfiguration of agent %s ended", self.boundjid.user)
 
         if force_full_registration:
             self.force_full_registration()
@@ -2838,10 +2823,6 @@ class MUCBot(ClientXMPP):
 
     def networkMonitor(self):
         try:
-            logging.debug(
-                "network monitor time  "
-                "%ss %s!" % (self.laps_time_networkMonitor, self.boundjid.user)
-            )
             md5ctl = createfingerprintnetwork()
             force_reconfiguration = os.path.join(
                 os.path.dirname(os.path.realpath(__file__)),
@@ -2852,8 +2833,8 @@ class MUCBot(ClientXMPP):
                 # il y a 1 changement dans le reseau
                 # on verify si on connecte
                 if self.is_connected():
-                    logging.log(
-                        DEBUGPULSE, "AGENT MACHINE ALWAY CONNECTED ON CHANG RESEAU"
+                    logger.info(
+                        "Network change detected, agent still connected, registration refreshed"
                     )
                     # toujours connected.
                     self.md5reseau = refreshfingerprint()
@@ -2864,16 +2845,14 @@ class MUCBot(ClientXMPP):
                     return
                 if not os.path.isfile(force_reconfiguration):
                     refreshfingerprint()
-                    logging.log(
-                        DEBUGPULSE,
-                        "by network changed. The reconfiguration of the agent [%s] will be executed."
-                        % self.boundjid.user,
+                    logger.info(
+                        "Network change detected, reconfiguring agent %s",
+                        self.boundjid.user,
                     )
                 else:
-                    logging.log(
-                        DEBUGPULSE,
-                        "by request. The reconfiguration of the agent [%s] will be executed."
-                        % self.boundjid.user,
+                    logger.info(
+                        "Reconfiguration requested for agent %s, reconfiguring",
+                        self.boundjid.user,
                     )
                     os.remove(force_reconfiguration)
                 # execution de convigurateur.
@@ -2887,13 +2866,10 @@ class MUCBot(ClientXMPP):
                 if os.path.isfile(BOOLFILEINVENTORYONCHANGINTERFACE):
                     # if on a ce fichier alors on genere 1 nouveau inventaire
                     os.remove(BOOLFILEINVENTORYONCHANGINTERFACE)
-                    logging.log(
-                        DEBUGPULSE, "The network changed. We will send a new inventory"
-                    )
+                    logger.info("Network change detected, sending a new inventory")
                     self.handleinventory()
         except Exception as e:
-            logging.error(" %s " % (str(e)))
-            logger.error("\n%s" % (traceback.format_exc()))
+            logging.exception("Network change check failed")
 
     def programfilepath(self, pathwindows):
         """
@@ -2944,7 +2920,7 @@ class MUCBot(ClientXMPP):
         # Several files received at the same time each ask for the update:
         # only one installation must run.
         if not self.mutex_reinstall_agent.acquire(blocking=False):
-            logger.info("[REPLICATOR] Mise a jour deja en cours - demande ignoree")
+            logger.debug("Agent installation already running, request ignored")
             return
         try:
             self._reinstall_agent()
@@ -2955,7 +2931,7 @@ class MUCBot(ClientXMPP):
         BOOL_DISABLE_IMG = os.path.join(self.pathagent, "BOOL_DISABLE_IMG")
         if os.path.exists(BOOL_DISABLE_IMG):
             logger.info(
-                "[REPLICATOR] BOOL_DISABLE_IMG present - mise a jour desactivee"
+                "Agent update disabled by the file BOOL_DISABLE_IMG, nothing installed"
             )
             return
         file_put_contents(
@@ -2974,78 +2950,77 @@ class MUCBot(ClientXMPP):
             if os.path.exists(agentversion)
             else "?"
         )
-        logger.info("[REPLICATOR] ==============================================")
-        logger.info("[REPLICATOR] Demarrage de la mise a jour de l'agent")
         logger.info(
-            "[REPLICATOR] %s installe l'agent depuis l'image %s"
-            % (self.boundjid.bare, self.img_agent)
+            "Installing agent version %s from the agent image (running version %s)",
+            versiondata,
+            version_courante,
         )
-        logger.info("[REPLICATOR] Contenu de img_agent avant installation :")
-        for root, dirs, files in os.walk(self.img_agent):
-            relroot = os.path.relpath(root, self.img_agent)
-            logger.info("[REPLICATOR]   [%s]" % ("." if relroot == "." else relroot))
-            for dirname in sorted(dirs):
-                logger.info("[REPLICATOR]     dir  %s" % dirname)
-            for filename in sorted(files):
-                logger.info("[REPLICATOR]     file %s" % filename)
-        logger.info("[REPLICATOR]   version actuelle : %s" % version_courante)
-        logger.info("[REPLICATOR]   version image    : %s" % versiondata)
-        logger.info("[REPLICATOR]   img_agent        : %s" % self.img_agent)
-        logger.info("[REPLICATOR]   pathagent        : %s" % self.pathagent)
 
         try:
             os.remove(os.path.join(self.pathagent, "BOOL_UPDATE_AGENT"))
         except OSError as remove_error:
-            logger.error(
-                "An error occured while trying to remove the %s file. \n We obtained the error %s"
-                % (os.path.join(self.pathagent, "BOOL_UPDATE_AGENT"), remove_error)
+            logger.warning(
+                "Cannot remove the agent update flag BOOL_UPDATE_AGENT: %s",
+                remove_error,
             )
         pythonexec = self.programfilepath(sys.executable)
         replicatorfunction = os.path.join(self.pathagent, "replicator.py")
         # --verbose : replicator affiche le détail des fichiers copiés/supprimés
         # sans changer le comportement d'installation (exit codes inchangés)
         replicatorcmd = f'"{pythonexec}" "{replicatorfunction}" --verbose'
-        logger.info("[REPLICATOR] Lancement : %s" % replicatorcmd)
+        logger.debug("Running the agent update command %s", replicatorcmd)
         result = simplecommand(replicatorcmd)
-        # Afficher la sortie de replicator dans les logs pour traçabilité
-        if result.get("result"):
-            for line in result["result"]:
-                if line.strip():
-                    logger.info("[REPLICATOR] > %s" % line.strip())
+        replicator_output = [
+            line.strip() for line in result.get("result") or [] if line.strip()
+        ]
+        # An unhandled exception in replicator also exits with code 1
+        replicator_crashed = result["code"] == 1 and any(
+            "Traceback (most recent call last)" in line for line in replicator_output
+        )
+        replicator_tail = "".join("\n    " + line for line in replicator_output[-20:])
         if result["code"] == 0:
-            logger.info(
-                "[REPLICATOR] OK Agent deja a jour (version %s) - aucune copie necessaire"
-                % versiondata
+            logger.debug(
+                "Running agent already matches the agent image (version %s)",
+                versiondata,
+            )
+        elif replicator_crashed:
+            logger.error(
+                "Replicator crashed while installing agent version %s%s",
+                versiondata,
+                replicator_tail,
             )
         elif result["code"] == 1:
-            logger.info(
-                "[REPLICATOR] OKOK Installation reussie - agent version %s"
-                % versiondata
-            )
+            logger.info("Agent version %s installed", versiondata)
         elif result["code"] == 120:
             logger.error(
-                "[REPLICATOR] NOK Echec installation version %s - rollback effectue"
-                % versiondata
+                "Installation of agent version %s failed, previous version restored%s",
+                versiondata,
+                replicator_tail,
             )
         elif result["code"] == 121:
             logger.warning(
-                "[REPLICATOR] WARN Installation version %s reussie mais registre Windows non mis a jour"
-                % versiondata
+                "Agent version %s installed but Windows registry not updated",
+                versiondata,
             )
         elif result["code"] == 122:
-            logger.warning(
-                "[REPLICATOR] WARN Modules Python manquants dans l'image - installation annulee"
+            logger.error(
+                "Python modules missing in the agent image, agent installation cancelled%s",
+                replicator_tail,
             )
         elif result["code"] == 5:
             logger.warning(
-                "[REPLICATOR] WARN Mode non permis dans plugin - installation annulee"
+                "Agent installation mode not allowed, agent installation cancelled"
             )
         else:
             logger.error(
-                "[REPLICATOR] NOK Operation indefinie pour version %s (code %s)"
-                % (versiondata, result["code"])
+                "Installation of agent version %s ended with unexpected code %s%s",
+                versiondata,
+                result["code"],
+                replicator_tail,
             )
-        logger.info("[REPLICATOR] ==============================================")
+        if result["code"] in (5, 121):
+            for line in replicator_output:
+                logger.debug("Replicator reports %s", line)
 
     def checkinstallagent(self):
         if self.config.updating == 1:
@@ -3056,24 +3031,26 @@ class MUCBot(ClientXMPP):
                     fp_agent = Update_Remote_Agenttest.get_fingerprint_agent_base()
                     fp_img = Update_Remote_Img.get_fingerprint_agent_base()
                     fp_master = self.descriptor_master["fingerprint"]
-                    logger.info("[CHECKINSTALL] Controle periodique de mise a jour :")
-                    logger.info("[CHECKINSTALL]   agent   : %s" % fp_agent)
-                    logger.info("[CHECKINSTALL]   img     : %s" % fp_img)
-                    logger.info("[CHECKINSTALL]   master  : %s" % fp_master)
+                    logger.debug(
+                        "Periodic agent update check, fingerprints are master %s, agent image %s, running agent %s",
+                        fp_master,
+                        fp_img,
+                        fp_agent,
+                    )
                     if fp_agent != fp_img and fp_img == fp_master:
                         logger.info(
-                            "[CHECKINSTALL] OK img synchronisee avec master, agent pas encore a jour - declenchement reinstall_agent()"
+                            "Agent image matches master, reinstalling the agent"
                         )
                         self.reinstall_agent()
                     elif fp_agent == fp_master:
-                        logger.info("[CHECKINSTALL] OKOK Agent a jour - aucune action")
+                        logger.debug("Agent already up to date")
                     else:
-                        logger.info(
-                            "[CHECKINSTALL] ... img non encore synchronisee avec master (transfert en cours)"
+                        logger.debug(
+                            "Agent image not yet synced with master, transfer in progress"
                         )
                 else:
                     logger.warning(
-                        "[CHECKINSTALL] Mise a jour demandee mais descripteur master absent"
+                        "Agent update requested but master descriptor missing, request dropped"
                     )
                     os.remove(os.path.join(self.pathagent, "BOOL_UPDATE_AGENT"))
 
@@ -3104,7 +3081,7 @@ class MUCBot(ClientXMPP):
             dataobj = json.loads(msg["body"])
 
         except Exception as e:
-            logging.error("bad struct Message %s %s " % (msg, str(e)))
+            logging.error("Message from %s ignored, invalid JSON: %s", msg["from"], e)
             dataerreur = {
                 "action": "resultmsginfoerror",
                 "sessionid": "",
@@ -3115,7 +3092,6 @@ class MUCBot(ClientXMPP):
             self.send_message(
                 mto=msg["from"], mbody=json.dumps(dataerreur), mtype="chat"
             )
-            logger.error("\n%s" % (traceback.format_exc()))
             return
 
         if not str(msg["from"].user) in possibleclient:
@@ -3127,7 +3103,8 @@ class MUCBot(ClientXMPP):
                 # L'autorisation inter-agents doit etre explicite (inter_agent = True).
                 if self.config.agenttype not in ["relayserver"] and not self.config.ordreallagent:
                     logging.warning(
-                        "Messages from %s are not allowed" % (msg["from"].bare)
+                        "Message from %s refused, the sender is not allowed",
+                        msg["from"].bare,
                     )
                     return
 
@@ -3180,8 +3157,9 @@ class MUCBot(ClientXMPP):
             )
             if str(msg["from"].bare) not in _control and not _has_session:
                 logging.warning(
-                    "Action '%s' refused on the relay : sender %s not allowed"
-                    % (_action, msg["from"].bare)
+                    "Action %s refused on the relay, sender %s is not allowed",
+                    _action,
+                    msg["from"].bare,
                 )
                 return
 
@@ -3194,14 +3172,16 @@ class MUCBot(ClientXMPP):
         }
 
         if "action" not in dataobj:
-            logging.error("warning message action missing %s" % (msg))
+            logging.error("Message from %s ignored, it has no action", msg["from"])
             return
 
         if dataobj["action"] == "restarfrommaster":
+            logger.info("Restart of the computer requested by %s", msg["from"].bare)
             reboot_command()
             return
 
         if dataobj["action"] == "shutdownfrommaster":
+            logger.info("Shutdown of the computer requested by %s", msg["from"].bare)
             msg = '"Shutdown from administrator"'
             time = 15  # default 15 seconde
             if "time" in dataobj["data"] and dataobj["data"]["time"] != 0:
@@ -3232,8 +3212,10 @@ class MUCBot(ClientXMPP):
 
         if dataobj["action"] == "resultmsginfoerror":
             logging.warning(
-                "filtre message from %s for action %s"
-                % (msg["from"].bare, dataobj["action"])
+                "Error reported by %s for session %s: %s",
+                msg["from"].bare,
+                dataobj.get("sessionid"),
+                dataobj.get("data"),
             )
             return
 
@@ -3253,16 +3235,18 @@ class MUCBot(ClientXMPP):
 
                 if "sessionid" not in dataobj:
                     dataobj["sessionid"] = getRandomName(6, "xmpp")
-                    logging.warning(
-                        "sessionid missing in message from %s : attributed sessionid %s "
-                        % (msg["from"], dataobj["sessionid"])
+                    logging.debug(
+                        "Message %s from %s has no session id, %s assigned",
+                        dataobj["action"],
+                        msg["from"],
+                        dataobj["sessionid"],
                     )
                 else:
                     if dataobj["sessionid"] in self.ban_deploy_sessionid_list:
                         # abort deploy if msg session id is banny
                         logging.info(
-                            "ABORT DEPLOYMENT CANCELLED BY USER Sesion %s"
-                            % dataobj["sessionid"]
+                            "Deployment %s aborted, it was cancelled by the user",
+                            dataobj["sessionid"],
                         )
                         self.xmpplog(
                             "<span class='log_err'>ABORT DEPLOYMENT CANCELLED BY USER</span>",
@@ -3310,10 +3294,6 @@ class MUCBot(ClientXMPP):
                     return
                 try:
                     msg["body"] = dataobj
-                    logging.info(
-                        "call plugin %s from %s" % (dataobj["action"], msg["from"].user)
-                    )
-
                     call_plugin(
                         dataobj["action"],
                         self,
@@ -3332,15 +3312,18 @@ class MUCBot(ClientXMPP):
                         self.send_message(
                             mto=msg["from"], mbody=json.dumps(dataerreur), mtype="chat"
                         )
-                    logging.error(
-                        "TypeError execution plugin %s : [ERROR : plugin Missing] %s"
-                        % (dataobj["action"], sys.exc_info()[0])
+                    logging.exception(
+                        "Plugin %s requested by %s is missing or was called with wrong arguments",
+                        dataobj["action"],
+                        msg["from"],
                     )
-                    logger.error("\n%s" % (traceback.format_exc()))
 
                 except Exception as e:
-                    logging.error(
-                        "execution plugin [%s]  : %s " % (dataobj["action"], str(e))
+                    logging.exception(
+                        "Plugin %s requested by %s failed (session %s)",
+                        dataobj["action"],
+                        msg["from"],
+                        dataobj["sessionid"],
                     )
                     if dataobj["action"].startswith("result"):
                         return
@@ -3352,7 +3335,6 @@ class MUCBot(ClientXMPP):
                         self.send_message(
                             mto=msg["from"], mbody=json.dumps(dataerreur), mtype="chat"
                         )
-                    logger.error("\n%s" % (traceback.format_exc()))
             else:
                 if "data" not in dataobj:
                     msgerr = "data section missing;  msg : %s" % (msg["body"])
@@ -3367,12 +3349,15 @@ class MUCBot(ClientXMPP):
                     mto=msg["from"], mbody=json.dumps(dataerreur), mtype="chat"
                 )
         except Exception as e:
-            logging.error("bad struct Message %s %s " % (msg, str(e)))
+            logging.exception(
+                "Message %s from %s could not be processed",
+                dataobj.get("action"),
+                msg["from"],
+            )
             dataerreur["data"]["msg"] = "ERROR : Message structure"
             self.send_message(
                 mto=msg["from"], mbody=json.dumps(dataerreur), mtype="chat"
             )
-            logger.error("\n%s" % (traceback.format_exc()))
 
     def searchInfoMachine(self):
         xmppmask = ""
@@ -3438,8 +3423,8 @@ class MUCBot(ClientXMPP):
 
         if not xmppmask:
             logger.error(
-                "We could not find a suitable network interface."
-                + "\n\t '''''''' Please check your network interfaces ''''''''"
+                "No netmask found for the address %s used to reach the XMPP server, registration impossible, check the network interfaces and that server in section connection is an IP address",
+                self.config.ipxmpp,
             )
             logreception = """
 Imposible calculate subnetnetwork verify the configuration of %s [%s]
@@ -3460,17 +3445,14 @@ AGENT %s ERROR """ % (
                 er.messagejson["info"]["hostname"],
                 self.boundjid.bare,
             )
-            logger.error(logreception)
             return None
         try:
             subnetreseauxmpp = subnetnetwork(self.config.ipxmpp, xmppmask)
         except Exception:
-            logger.error(
-                "We failed to calculate the subnetnetwork, we hit this backtrace\n"
-            )
-            logger.error(f"\n {traceback.format_exc()}")
-            logger.error(
-                f"The variable xmppmask comes from {er.messagejson['listipinfo']}"
+            logger.exception(
+                "Failed to compute the subnet of address %s with netmask %s, agent stopping",
+                self.config.ipxmpp,
+                xmppmask,
             )
             logreception = """
 Imposible calculate subnetnetwork verify the configuration of %s [%s]
@@ -3569,12 +3551,15 @@ AGENT %s ERROR TERMINATE""" % (
         except AttributeError:
             logging.debug("The monitoring configuration file is missing")
         except Exception as e:
-            logging.error("%s error on file config monitoring" % str(e))
+            logging.error(
+                "Failed to compute the checksum of the monitoring configuration file: %s",
+                e,
+            )
 
         if self.geodata is not None:
             dataobj["geolocalisation"] = self.geodata.localisation
         else:
-            logging.debug("The geolocalisation is disabled")
+            logging.debug("Geolocation is disabled")
         try:
             if self.config.agenttype in ["relayserver"]:
                 dataobj["moderelayserver"] = self.config.moderelayserver
@@ -3600,14 +3585,17 @@ AGENT %s ERROR TERMINATE""" % (
                 ).decode("utf-8")
             except Exception:
                 logging.warning(
-                    "Unable to get organization by user for %s" % (lastusersession)
+                    "Cannot read the Active Directory OU of user %s", lastusersession
                 )
             try:
                 dataobj["adusergroups"] = base64.b64encode(
                     adusergroups(lastusersession).encode("utf-8")
                 ).decode("utf-8")
             except Exception:
-                logging.warning("Unable to get user groups for %s" % (lastusersession))
+                logging.warning(
+                    "Cannot read the Active Directory groups of user %s",
+                    lastusersession,
+                )
 
         dataobj["lastusersession"] = lastusersession
         sys.path.append(self.config.pathplugins)
@@ -3620,8 +3608,9 @@ AGENT %s ERROR TERMINATE""" % (
                     dataobj["plugin"][module["NAME"]] = module["VERSION"]
                 except Exception as e:
                     logger.error(
-                        "error loading plugin %s : %s verify plugin %s and import"
-                        % (element, str(e), element)
+                        "Plugin file %s cannot be loaded, left out of the registration: %s",
+                        element,
+                        e,
                     )
         # add list scheduler plugins
         dataobj["pluginscheduled"] = self.loadPluginschedulerList()
@@ -3634,7 +3623,6 @@ AGENT %s ERROR TERMINATE""" % (
         return dataobj
 
     def loadPluginschedulerList(self):
-        logger.debug("Verify base plugin scheduler")
         plugindatasearch = {}
         for element in os.listdir(self.config.pathpluginsscheduled):
             if element.endswith(".py") and element.startswith("scheduling_"):
@@ -3659,8 +3647,8 @@ AGENT %s ERROR TERMINATE""" % (
                     __import__(name.split(".", 1)[0])
                 except ImportError:
                     logging.warning(
-                        "The following python module needs to be installed first: %s"
-                        % (name)
+                        "Python module %s required by the agent image is not installed",
+                        name,
                     )
                     return True
         for file in newdescriptorimage.get_md5_descriptor_agent()["lib_agent"]:
@@ -3670,8 +3658,8 @@ AGENT %s ERROR TERMINATE""" % (
                     __import__(name.split(".", 1)[0])
                 except ImportError:
                     logging.warning(
-                        "The following python module needs to be installed first: %s"
-                        % (name)
+                        "Python module %s required by the agent image is not installed",
+                        name,
                     )
                     return True
         return False
@@ -3712,7 +3700,7 @@ def createDaemon(
                 while p.is_alive():
                     with terminate_lock:
                         if shared_dict.get("terminate"):
-                            logging.info("Terminating daemon process...")
+                            logger.info("Stop requested, stopping agent daemon")
                             p.terminate()
                             p.join()
                             break
@@ -3736,18 +3724,17 @@ def createDaemon(
                     )
                     with terminate_lock:
                         if shared_dict.get("terminate"):
-                            logging.info("Terminating daemon process...")
+                            logger.info("Stop requested, stopping agent daemon")
                             break
                     time.sleep(1)  # Pause pour éviter une boucle excessive
             except KeyboardInterrupt:
-                logging.info("Daemon interrupted by CTRL-C.")
+                logger.info("Agent daemon interrupted from keyboard")
             finally:
                 # Nettoyage final
                 os.remove(pidfile_path)
-                logging.info("Daemon process terminated and PID file removed.")
-    except OSError as error:
-        logging.error("Unable to fork. Error: %d (%s)" % (error.errno, error.strerror))
-        logging.error("\n%s" % (traceback.format_exc()))
+                logger.debug("Agent daemon PID file %s removed", pidfile_path)
+    except OSError:
+        logger.exception("Cannot start agent daemon")
 
 
 def tgconf(optstypemachine):
@@ -3770,20 +3757,18 @@ def tgconf(optstypemachine):
 
     while True:
         if tg.Server == "" or tg.Port == "":
-            logger.error("Error config ; Parameter Connection missing")
+            logger.error("Connection server or port is missing in the configuration")
             sys.exit(1)
         if ipfromdns(tg.Server) != "" and check_exist_ip_port(
             ipfromdns(tg.Server), tg.Port
         ):
             break
-        logging.log(
-            DEBUGPULSE,
-            "Unable to connect. (%s : %s) on xmpp server."
-            " Check that %s can be resolved" % (tg.Server, tg.Port, tg.Server),
+        logger.warning(
+            "Cannot reach XMPP server %s:%s, check that %s can be resolved",
+            tg.Server,
+            tg.Port,
+            tg.Server,
         )
-        logger.debug("verify a information ip or dns for connection AM")
-        if ipfromdns(tg.Server) == "":
-            logger.debug("not resolution adresse : %s " % tg.Server)
         time.sleep(2)
     return tg
 
@@ -3842,10 +3827,6 @@ def initialize_alternatifconnection(optstypemachine):
 
         if optstypemachine.lower() not in ["relay"]:
             shuffle_listars(alternatifconnection)
-            logger.debug(
-                "list server connection possible (alternative cluster) %s"
-                % alternatifconnection["listars"]
-            )
         else:
             alternatifconnection = {}  # 1 seul serveur pas d'alternative.
     else:
@@ -3870,8 +3851,6 @@ def read_alternatifconnection():
             namefilealternatifconnection
         )
 
-        logger.info(f"Composition alternative : {namefilealternatifconnection}")
-
         # Validation des informations obtenues
         if (
             "nbserver" not in alternatifconnection
@@ -3882,7 +3861,10 @@ def read_alternatifconnection():
             return None
         return alternatifconnection
     else:
-        logger.warning(f"Fichier {namefilealternatifconnection} introuvable.")
+        logger.debug(
+            "Cluster file %s not found, no alternative relay",
+            namefilealternatifconnection,
+        )
         return None
 
 
@@ -3902,10 +3884,10 @@ def is_process_running(pid):
     except psutil.NoSuchProcess:
         return False
     except psutil.AccessDenied:
-        print(f"Accès refusé pour le PID {pid}")
+        logger.debug("Access denied to the process, considered not running, PID %s", pid)
         return False
     except psutil.ZombieProcess:
-        print(f"Le processus avec le PID {pid} est un processus zombie")
+        logger.debug("Process is a zombie, considered not running, PID %s", pid)
         return False
 
 
@@ -3949,16 +3931,20 @@ def launch_standalone_program(
         )
 
         logger.info(
-            f"Programme lancé : {pythonexec} {program_path} avec les options : {options}"
+            "Program started: %s %s %s, PID %s",
+            pythonexec,
+            program_path,
+            options,
+            process.pid,
         )
 
         # Retourner le PID du processus lancé
         return process.pid
 
     except FileNotFoundError as fnf_error:
-        logger.error(f"Erreur : {fnf_error}")
+        logger.error("Cannot start program %s: %s", program_name, fnf_error)
     except Exception as e:
-        logger.error(f"Erreur lors du lancement du programme : {e}")
+        logger.error("Cannot start program %s: %s", program_name, e)
     return None
 
 
@@ -4021,15 +4007,14 @@ def doTask(
 
     # on lit les alternatives si elle existe. 1 fois suivant alternatifconnection initialise ou pas
     if not alternatifconnection:
-        logger.debug("composition  alternative")
         alternatifconnection = initialize_alternatifconnection(optstypemachine)
 
     if not alternatifconnection:
         with terminate_lock:
             shared_dict["alternative"] = False
     logger.debug(
-        "list server connection possible (alternative cluster) %s"
-        % alternatifconnection
+        "Alternative relays available: %s",
+        (alternatifconnection or {}).get("listars"),
     )
 
     with terminate_lock:
@@ -4042,9 +4027,6 @@ def doTask(
         # Incrémente la valeur de "compteur" dans le dictionnaire partagé
         with terminate_lock:
             shared_dict["compteur"] += 1
-
-        # Enregistre la valeur actuelle du compteur dans le logger
-        logger.debug("shared_dict_compteur : %s" % shared_dict["compteur"])
 
         # Définit le nombre d'essais pour vérifier le compteur et lanceer 1 reconf des fichiers.
         tous_les_n_essais = 10
@@ -4079,7 +4061,7 @@ def doTask(
 
         with terminate_lock:
             if shared_dict.get("terminate"):
-                logging.info(" termine boucle process")
+                logger.debug("Stop requested, agent process not started again")
                 break
         p = Process(
             target=process_xmpp_agent,
@@ -4108,12 +4090,15 @@ def doTask(
             "from %s : %s %s" % (os.getpid(), p.name, p.pid),
         )
         logger.info(
-            "%s -> %s : [Process Alive %s (%s)]" % (os.getpid(), p.pid, p.name, p.pid)
+            "Agent process started, start number %s, PID %s, parent PID %s",
+            shared_dict["compteur"],
+            p.pid,
+            os.getpid(),
         )
         while p.is_alive():
             with terminate_lock:
                 if shared_dict.get("terminate"):
-                    logger.debug(" TERMINATE %s" % alternatifconnection)
+                    logger.info("Stop requested, stopping agent process, PID %s", p.pid)
                     # pcherry.terminate()
                     p.terminate()
                     # pcherry.join()
@@ -4124,11 +4109,12 @@ def doTask(
                     listpid.remove(p.pid)
                     if p.pid in listpid:
                         listpid.remove(p.pid)
-                    else:
-                        logger.warning(f"PID {p.pid} not found in listpid")
                     break
                 if shared_dict.get("alternative") and shared_dict.get("new_connection"):
-                    logger.info("NEW CONECTION %s" % alternatifconnection)
+                    logger.info(
+                        "New connection requested, restarting agent process on next relay, %s relay(s) available",
+                        (alternatifconnection or {}).get("nbserver", "?"),
+                    )
                     # pcherry.terminate()
                     p.terminate()
                     # pcherry.join()
@@ -4138,14 +4124,11 @@ def doTask(
                     # listpid.remove(pcherry.pid)
                     if p.pid in listpid:
                         listpid.remove(p.pid)
-                    else:
-                        logger.warning(f"PID {p.pid} not found in listpid")
                     break
             time.sleep(1)
-        logger.warning("QUIT PROCESS")
+        logger.debug("Agent process ended, PID %s", p.pid)
         with terminate_lock:
             if not shared_dict.get("new_connection"):
-                logger.debug("nouveau process process")
                 break
             shared_dict["new_connection"] = False
 
@@ -4155,7 +4138,7 @@ def doTask(
         if proc.is_alive():
             proc.terminate()
             proc.join()
-    logger.debug("The Pulse Xmpp Agent is now stopped")
+    logger.info("Agent stopped")
 
 
 class process_xmpp_agent:
@@ -4185,10 +4168,10 @@ class process_xmpp_agent:
             or sys.platform.startswith("lin")
             or sys.platform.startswith("darwin")
         ):
-            format = "%(asctime)s - %(levelname)s - (AG_EVENT)%(message)s"
+            format = "%(asctime)s - %(levelname)-5s - (AGENT) %(message)s"
             formatter = logging.Formatter(format)
         elif sys.platform.startswith("lin") or sys.platform.startswith("darwin"):
-            format = "%(asctime)s - %(levelname)s - (AG_EVENT)%(message)s"
+            format = "%(asctime)s - %(levelname)-5s - (AGENT) %(message)s"
             formatter = logging.Formatter(format)
 
         logger = logging.getLogger()  # either the given logger or the root logger
@@ -4229,16 +4212,13 @@ class process_xmpp_agent:
         self.logger = logging.getLogger()
         # while self.process_restartbot:
         self.process_restartbot = False
-        self.logger.debug("/---------------------------------\\")
-        self.logger.debug("|--- INITIALISATION XMPP AGENT ---|")
-        self.logger.debug(r"\---------------------------------/")
 
         setgetcountcycle()
 
         setgetrestart()
         while True:
             tg = tgconf(optstypemachine)
-            self.logger.debug(f"{tg.Server}{int(tg.Port)}")
+            self.logger.debug("Connecting to relay %s:%s", tg.Server, int(tg.Port))
             xmpp = MUCBot(
                 tg,
                 queue_recv_tcp_to_xmpp,
@@ -4268,64 +4248,49 @@ class process_xmpp_agent:
             except:
                 self.readconfig_Marche_Arret = True
 
-            self.logger.debug("/---------------------------------\\")
-            self.logger.debug("|----- CONNECTION XMPP AGENT -----|")
-            self.logger.debug("\---------------------------------/")
-            
             # Force TLS configuration before connecting
             xmpp.use_tls = True
             xmpp.use_ssl = False
             xmpp.ca_certs = None
-            self.logger.debug(f"Pre-connection TLS config: use_tls={xmpp.use_tls}, use_ssl={xmpp.use_ssl}, ca_certs={xmpp.ca_certs}")
 
             # Disable certificate verification - create custom SSL context
             ssl_context = ssl.create_default_context()
             ssl_context.check_hostname = False
             ssl_context.verify_mode = ssl.CERT_NONE
             xmpp.ssl_context = ssl_context
-            self.logger.debug(f"SSL context: verify_mode={xmpp.ssl_context.verify_mode}, check_hostname={xmpp.ssl_context.check_hostname}")
 
             try:
-                self.logger.debug(f"Attempting connection to {xmpp.server_address[0]}:{xmpp.server_address[1]}")
                 connect_xmpp(xmpp, xmpp.server_address)
-                self.logger.debug("Connection call completed")
-            except Exception as e:
-                self.logger.error(f"Connection failed: {type(e).__name__}: {e}")
-                import traceback
-                self.logger.error(traceback.format_exc())
+            except Exception:
+                self.logger.exception(
+                    "Connection to relay %s:%s failed", tg.Server, tg.Port
+                )
             try:
                 loop = asyncio.get_event_loop()
-                self.logger.debug("Starting event loop")
                 loop.run_forever()
-            except RuntimeError as e:
-                self.logger.error(f"RuntimeError during connection: {e}")
-            except Exception as e:
-                self.logger.error(f"Unexpected error in event loop: {type(e).__name__}: {e}")
-                import traceback
-                self.logger.error(traceback.format_exc())
+            except Exception:
+                self.logger.exception("Agent event loop failed")
             finally:
                 # loop.close()
                 pass
 
             with terminate_lock:
                 if shared_dict.get("terminate"):
-                    self.logger.info("CONNECTION XMPP AGENT")
-                    self.logger.info("termine application")
+                    self.logger.debug("Stop requested, XMPP session not started again")
                     loop.close()
                     break
 
                 if shared_dict.get("alternative"):
-                    self.logger.info("CONNECTION XMPP AGENT")
-                    self.logger.info("cherche alternative")
                     # loop.close()
+                    pass
 
-            self.logger.info("REBOUCLE")
+            self.logger.debug("XMPP session ended, starting a new one")
         terminateserver(xmpp)
 
 
 def terminateserver(xmpp):
     # event for quit loop server tcpserver for kiosk
-    logger.debug("terminateserver")
+    logger.debug("Stopping agent process services")
     # if xmpp.config.agenttype in ["relayserver"]:
     #     xmpp.qin.put("quit")
     xmpp.queue_read_event_from_command.put("quit")
@@ -4355,15 +4320,9 @@ def terminateserver(xmpp):
             )
             win32file.WriteFile(fileHandle, "terminate")
             fileHandle.Close()
-        except Exception:
-            logger.error("\n%s" % (traceback.format_exc()))
-    logger.debug("wait 2s end thread event loop")
-    logger.debug("terminate manage data sharing")
+        except Exception as e:
+            logger.debug("Interface change named pipe not released at stop: %s", e)
     time.sleep(2)
-    logger.debug("terminate scheduler")
-    logger.debug("Waiting to stop kiosk server")
-    logger.debug("QUIT")
-    logger.debug("bye bye Agent")
     if sys.platform.startswith("win"):
         windowfilepid = os.path.join(
             os.path.dirname(os.path.realpath(__file__)), "INFOSTMP", "pidagentwintree"
@@ -4376,12 +4335,15 @@ def terminateserver(xmpp):
             if "pythonmainproces" in data_dict[pidprocess]:
                 pythonmainproces = pidprocess
         if pythonmainproces != "":
-            logger.debug("TERMINE process pid %s" % pythonmainproces)
             pidfile = os.path.join(
                 os.path.dirname(os.path.realpath(__file__)), "INFOSTMP", "pidagent"
             )
             aa = file_get_contents(pidfile).strip()
-            logger.debug("process pid file pidagent is %s" % aa)
+            logger.debug(
+                "Killing agent process tree, pidagent file says %s, PID %s",
+                aa,
+                pythonmainproces,
+            )
             cmd = "TASKKILL /F /PID %s /T" % pythonmainproces
             os.system(cmd)
     os._exit(0)
@@ -4444,8 +4406,9 @@ if __name__ == "__main__":
         if opts.typemachine.lower() in ["machine"] and os.path.exists(
             conffilename(opts.typemachine.lower()) + ".tpl"
         ):
-            logger.error(
-                "The agentconf.ini file does not exist. We add the template file"
+            logger.warning(
+                "Configuration file %s is missing, template copied, agent exits",
+                conffilename(opts.typemachine.lower()),
             )
             shutil.copy(
                 conffilename(opts.typemachine.lower()) + ".tpl",
@@ -4453,7 +4416,7 @@ if __name__ == "__main__":
             )
             sys.exit(0)
     except Exception as e:
-        logger.error(str(e))
+        logger.error("Cannot read agent configuration: %s", e)
 
     # termine ssh reverse
     if sys.platform.startswith("win"):
@@ -4465,14 +4428,14 @@ if __name__ == "__main__":
         ]:
             pid = file_get_contents(f).strip(" \n\r\t")
             cmd = "taskkill /F /PID %s" % str(pid)
-            logger.info(cmd)
+            logger.debug("Killing leftover reverse ssh process: %s", cmd)
             simplecommand(cmd)
             os.remove(f)
     mfile = os.path.join(os.path.dirname(os.path.realpath(__file__)), "DEBUG_AGENT")
     if opts.consoledebug or os.path.isfile(mfile) or os.path.isfile(f"{mfile}.txt"):
         tg.levellog = logging.DEBUG
 
-    format = "%(asctime)s - %(levelname)s - (AGENT)%(message)s"
+    format = "%(asctime)s - %(levelname)-5s - (AGENT) %(message)s"
     formatter = logging.Formatter(format)
     logging.basicConfig(level=tg.levellog, format=format)
     logger = logging.getLogger()  # either the given logger or the root logger
@@ -4514,6 +4477,5 @@ if __name__ == "__main__":
             shared_dict,
             terminate_lock,
         )
-    logger.info("Ferme Connection manager")
     # Fermer proprement le manager
     manager.shutdown()

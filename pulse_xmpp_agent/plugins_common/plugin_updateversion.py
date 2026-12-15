@@ -10,18 +10,14 @@ from lib import utils
 logger = logging.getLogger()
 
 DEBUGPULSEPLUGIN = 25
-plugin = {"VERSION": "1.1", "NAME": "updateversion", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.2", "NAME": "updateversion", "TYPE": "all"}  # fmt: skip
 
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
     if objectxmpp.config.agenttype in ["machine"]:
         if sys.platform.startswith("win"):
             # injection version clef de registre
-            logger.debug("INJECTION KEY REGISTER VERSION")
             pathversion = os.path.join(objectxmpp.pathagent, "agentversion")
             if os.path.isfile(pathversion):
                 version = (
@@ -31,16 +27,19 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     .strip()
                 )
                 if len(version) < 20:
-                    logger.debug("Version AGENT is " + version)
-                    import _winreg
+                    logger.debug(
+                        "Writing agent version %s to the Windows registry (Medulla Agent uninstall key, DisplayVersion)",
+                        version,
+                    )
+                    import winreg
 
-                    key = _winreg.OpenKey(
-                        _winreg.HKEY_LOCAL_MACHINE,
+                    key = winreg.OpenKey(
+                        winreg.HKEY_LOCAL_MACHINE,
                         "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Medulla Agent\\",
                         0,
-                        _winreg.KEY_SET_VALUE | _winreg.KEY_WOW64_64KEY,
+                        winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY,
                     )
-                    _winreg.SetValueEx(
-                        key, "DisplayVersion", 0, _winreg.REG_SZ, version
+                    winreg.SetValueEx(
+                        key, "DisplayVersion", 0, winreg.REG_SZ, version
                     )
-                    _winreg.CloseKey(key)
+                    winreg.CloseKey(key)

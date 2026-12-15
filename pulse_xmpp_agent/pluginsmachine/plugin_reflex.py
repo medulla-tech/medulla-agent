@@ -41,7 +41,7 @@ import psutil
 from lib.agentconffile import conffilename, medullaPath
 from lib.utils import set_logging_level, getRandomName, Setdirectorytempinfo
 
-plugin = {"VERSION": "1.1", "NAME": "reflex", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.2", "NAME": "reflex", "TYPE": "machine"}  # fmt: skip
 
 logger = logging.getLogger()
 
@@ -128,7 +128,7 @@ def reflex_state_dir():
             _log_once(
                 "state-dir-missing",
                 logging.ERROR,
-                "reflex: no agent state directory: %s" % error,
+                "Reflex found no agent state directory: %s" % error,
             )
             path = os.path.abspath(
                 os.path.join(
@@ -157,7 +157,7 @@ def _notice_legacy_state():
         _log_once(
             "legacy-state",
             logging.WARNING,
-            "reflex: state left over in %s, no longer read, it can be removed"
+            "Reflex state left over in %s is no longer read, it can be removed"
             % legacy,
         )
 
@@ -173,7 +173,7 @@ def _make_state_dir(path):
             _log_once(
                 "state-dir-create",
                 logging.ERROR,
-                "reflex: cannot create %s: %s" % (path, error),
+                "Reflex state directory %s cannot be created: %s" % (path, error),
             )
 
 
@@ -225,8 +225,8 @@ def usable_state_dir():
     _log_once(
         "state-dir-refused",
         logging.ERROR,
-        "reflex: %s not used, %s. No probe is measured until it is put "
-        "right." % (path, reason),
+        "Reflex state directory %s not used, %s, no probe is measured until "
+        "it is put right" % (path, reason),
     )
     return None
 
@@ -244,7 +244,7 @@ def read_local_config():
         with open(name, "r") as handle:
             data = json.load(handle)
     except (IOError, OSError, ValueError) as error:
-        logger.error("reflex: unreadable configuration %s: %s" % (name, error))
+        logger.error("Reflex configuration %s is unreadable: %s", name, error)
         return empty
     if not isinstance(data, dict):
         return empty
@@ -273,7 +273,7 @@ def write_local_config(config_version, probes):
             json.dump(payload, handle, indent=2)
         return ""
     except (IOError, OSError) as error:
-        logger.error("reflex: cannot write %s: %s" % (name, error))
+        logger.error("Reflex configuration %s cannot be written: %s", name, error)
         return "%s: %s" % (type(error).__name__, error)
 
 
@@ -375,7 +375,7 @@ def _run(argv, timeout=DEFAULT_TIMEOUT):
     except subprocess.TimeoutExpired:
         return (-2, "")
     except Exception as error:
-        logger.debug("reflex: %s failed: %s" % (argv[0], error))
+        logger.debug("Reflex command %s failed: %s", argv[0], error)
         return (-1, "")
     return (completed.returncode, _decode_output(completed.stdout))
 
@@ -791,7 +791,10 @@ def collect_service_win_auto_stopped(params):
                     count += 1
             return [_result(count)]
         except Exception as error:
-            logger.debug("reflex: win_service_iter failed: %s" % error)
+            logger.debug(
+                "Reflex could not list the services with psutil, falling back to PowerShell: %s",
+                error,
+            )
 
     script = (
         "@(Get-Service | Where-Object "
@@ -2475,14 +2478,13 @@ def run_collector(collector, params=None):
     function = COLLECTORS.get(str(collector or "").strip())
     if function is None:
         logger.warning(
-            "reflex: collector '%s' is not implemented by this agent, refused"
-            % collector
+            "Reflex collector %s is not implemented by this agent, refused", collector
         )
         return _unavailable("collector '%s' unknown to the agent" % collector)
     try:
         results = function(params)
     except Exception as error:
-        logger.error("reflex: collector %s failed: %s" % (collector, error))
+        logger.exception("Reflex collector %s failed", collector)
         return [_result(status=STATUS_ERROR, detail="%s: %s"
                         % (type(error).__name__, error))]
     if not isinstance(results, list) or not results:
@@ -2610,13 +2612,9 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
     configuration. Nothing received here is executed: the probes name
     collectors, and unknown collectors are refused at collection time.
     """
-    logger.debug("###################################################")
-    logger.debug("call %s from %s session %s" % (plugin, message["from"], sessionid))
-    logger.debug("###################################################")
-
     subaction = str(data.get("subaction") or "").lower()
     if subaction != "config":
-        logger.warning("reflex: subaction '%s' ignored" % subaction)
+        logger.warning("Reflex subaction %s is unknown, ignored", subaction)
         return
 
     config_version = str(data.get("config_version") or "")
@@ -2633,13 +2631,15 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
     if unknown:
         # Reported, not executed: the console has to see that this agent
         # cannot honour part of its configuration.
-        logger.warning("reflex: unknown collectors refused: %s"
-                       % ", ".join(unknown))
+        logger.warning("Reflex refused unknown collectors: %s", ", ".join(unknown))
         detail = "unknown collectors: %s" % ", ".join(unknown)
         error = "%s; %s" % (error, detail) if error else detail
 
-    logger.info("reflex: configuration %s applied, %d probe(s)"
-                % (config_version or "(empty)", len(probes)))
+    logger.info(
+        "Reflex configuration %s applied with %d probes",
+        config_version or "(empty)",
+        len(probes),
+    )
 
     reply = {
         "action": "reflex_measures",
@@ -2661,4 +2661,4 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             mto=message["from"], mbody=json.dumps(reply), mtype="chat"
         )
     except Exception as sending_error:
-        logger.error("reflex: acknowledgement not sent: %s" % sending_error)
+        logger.error("Reflex configuration acknowledgement not sent: %s", sending_error)

@@ -23,11 +23,9 @@ class manage_event:
             name=self.namethread, target=self.manage_event_command
         )
         self.threadevent.start()
-        logging.debug("manage event start")
 
     def show_eventloop(self):
-        for i in self.event:
-            print("------------\n%s\n------------" % i)
+        pass
 
     def addevent(self, event):
         self.event.append(event)
@@ -130,7 +128,6 @@ class manage_event:
         self.event = [x for x in self.event if x["sessionid"] != sessionid]
 
     def manage_event_command(self):
-        logging.debug("loop event wait start")
         try:
             while True:
                 try:
@@ -181,13 +178,16 @@ class manage_event:
                                 ]:
                                     if int(i["step"]) == nb_currentworkingset:
                                         i["codereturn"] = codeerror
-                                        logging.debug(
-                                            "deploy [process command : %s ]\n%s"
-                                            % (
+                                        if logging.getLogger().isEnabledFor(
+                                            logging.DEBUG
+                                        ):
+                                            logging.debug(
+                                                "Deployment %s step %s ended with code %s:\n%s",
                                                 event["eventMessageraw"]["sessionid"],
+                                                i["step"],
+                                                codeerror,
                                                 json.dumps(i, indent=4, sort_keys=True),
                                             )
-                                        )
                                         if "command" in i:
                                             log_class = (
                                                 "log_ok"
@@ -284,9 +284,9 @@ class manage_event:
                             )
                         self.addevent(event)
                 except TimeoutError:
-                    print("TimeoutError")
+                    pass
 
         except KeyboardInterrupt:
             pass
         finally:
-            logging.info("loop event wait stop")
+            logging.debug("Event manager loop stopped")

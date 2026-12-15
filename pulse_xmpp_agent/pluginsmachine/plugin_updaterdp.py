@@ -14,7 +14,7 @@ from lib.agentconffile import (
 RDPVERSION = "0.3"
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.7", "NAME": "updaterdp", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.8", "NAME": "updaterdp", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -22,9 +22,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
         return
-    logger.debug(" PL-RDP ###################################################")
-    logger.debug(" PL-RDP call %s from %s" % (plugin, message["from"]))
-    logger.debug(" PL-RDP ###################################################")
     try:
         # Update if version is lower
         installed_version = checkrdpversion()
@@ -38,13 +35,13 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                 'REG ADD "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Medulla RDP" '
                 '/v "Publisher" /t REG_SZ /d "Medulla" /f'
             )
-            logger.info(" PL-RDP Publisher added to Medulla RDP registry key")
+            logger.debug("Publisher added to the Medulla RDP registry key")
         # Delete firewall rule if exists (in case it was created by a previous version of the plugin)
         utils.simplecommand(
             'netsh advfirewall firewall delete rule name="Remote Desktop for Medulla RDP"'
         )
     except Exception:
-        pass
+        logger.exception("Medulla RDP configuration update failed")
 
 
 def checkrdpversion():
@@ -90,13 +87,11 @@ def updaterdpversion(version):
         )
         utils.simplecommand(cmdEditor)
         if result["code"] == 0:
-            logger.info(
-                " PL-RDP We successfully updated Medulla RDP to version %s" % RDPVERSION
-            )
+            logger.info("Medulla RDP configuration updated to version %s", RDPVERSION)
 
 
 def updaterdp(xmppobject, installed_version):
-    logger.info(" PL-RDP Updating RDP Configuration.")
+    logger.info("Updating the Medulla RDP configuration")
     if sys.platform.startswith("win"):
         cmd = (
             'REG ADD "hklm\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server" '

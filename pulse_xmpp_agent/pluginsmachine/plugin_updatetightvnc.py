@@ -17,35 +17,33 @@ TIGHTVNC = "2.8.90"
 COMPLETETIGHTVNC = "2.8.90.0"
 logger = logging.getLogger()
 
-plugin = {"VERSION": "2.15", "NAME": "updatetightvnc", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "2.16", "NAME": "updatetightvnc", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
-def get_tightvnc_identifying_number():
+def get_tightvnc_version():
     """
-    Return the MSI identifying number (ProductCode) of TightVNC
-    using the Windows registry instead of WMIC.
+    Installed TightVNC version read in the Windows registry, None when it is not installed.
+    The entry is found by its name, in the 64-bit view then in the 32-bit one.
     """
+    import winreg
 
-    ps_cmd = r"""
-$paths = @(
-'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-)
-
-$app = Get-ItemProperty $paths |
-Where-Object {$_.DisplayName -like "*TightVNC*"} |
-Select-Object -First 1 PSChildName
-
-if ($app) { $app.PSChildName }
-"""
-
-    cmd = f'powershell -ExecutionPolicy Bypass -Command "{ps_cmd}"'
-
-    result = utils.simplecommand(cmd)
-
-    if result["code"] == 0 and result["result"]:
-        return result["result"][0].strip()
-
+    uninstall = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            root = winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, uninstall, 0, winreg.KEY_READ | view
+            )
+        except OSError:
+            continue
+        with root:
+            for index in range(winreg.QueryInfoKey(root)[0]):
+                try:
+                    with winreg.OpenKey(root, winreg.EnumKey(root, index)) as entry:
+                        name = winreg.QueryValueEx(entry, "DisplayName")[0]
+                        if "TightVNC" in str(name):
+                            return str(winreg.QueryValueEx(entry, "DisplayVersion")[0])
+                except OSError:
+                    continue
     return None
 
 
@@ -54,21 +52,18 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
         return
-    logger.debug("###################################################")
-    logger.debug(f"PL-TIGHT call {plugin} from {message['from']}")
-    logger.debug("###################################################")
     if sys.platform.startswith("win"):
         try:
 
-            identifyingnumber = get_tightvnc_identifying_number()
-            if identifyingnumber:
-
-                installed_version = checktightvncversion(identifyingnumber)
-
-                if Version(installed_version) < Version(COMPLETETIGHTVNC):
-                    updatetightvnc(xmppobject)
-            else:
+            installed_version = get_tightvnc_version()
+            if installed_version is None or Version(installed_version) < Version(
+                COMPLETETIGHTVNC
+            ):
                 updatetightvnc(xmppobject)
+            else:
+                logger.debug(
+                    "TightVNC %s already installed, nothing to do", installed_version
+                )
             check_tightvnc_configuration(xmppobject)
             # Delete firewall rule if exists (in case it was created by a previous version of the plugin)
             utils.simplecommand(
@@ -77,11 +72,8 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             utils.simplecommand(
                 'netsh advfirewall firewall delete rule name="TightVNC"'
             )
-        except Exception as error_plugin:
-            logger.debug(f"PL-TIGHT failed with the error {error_plugin}")
-            logger.error(
-                f"PL_TIGHT failed with the backtrace \n {traceback.format_exc()}"
-            )
+        except Exception:
+            logger.exception("TightVNC version check or update failed")
             pass
 
 
@@ -158,12 +150,14 @@ def check_tightvnc_configuration(xmppobject):
 
                         if result["code"] == 0:
                             logger.debug(
-                                f"The registry entry for TightVNCServer {config['key']} is reconfigured."
+                                "TightVNC Server registry value %s reconfigured",
+                                config["key"],
                             )
                             need_restart = True
                         else:
                             logger.error(
-                                f"We failed to reinitialize the registry entry for TightVNCServer {config['key']}"
+                                "TightVNC Server registry value %s could not be reconfigured",
+                                config["key"],
                             )
                 else:
                     if value != config["value"]:
@@ -172,12 +166,14 @@ def check_tightvnc_configuration(xmppobject):
 
                         if result["code"] == 0:
                             logger.debug(
-                                f"The registry entry for TightVNCServer {config['key']} is reconfigured."
+                                "TightVNC Server registry value %s reconfigured",
+                                config["key"],
                             )
                             need_restart = True
                         else:
                             logger.error(
-                                f"We failed to reinitialize the registry entry for TightVNCServer {config['key']}"
+                                "TightVNC Server registry value %s could not be reconfigured",
+                                config["key"],
                             )
 
             elif result["code"] == 1:
@@ -186,12 +182,13 @@ def check_tightvnc_configuration(xmppobject):
 
                 if result["code"] == 0:
                     logger.debug(
-                        f"PL-TIGHT TightVNCServer registry {config['key']} with value {config['set_value']} is reconfigured."
+                        "TightVNC Server registry value %s created", config["key"]
                     )
                     need_restart = True
                 else:
-                    logger.debug(
-                        f"PL-TIGHT TightVNC Server registry key {config['key']} is correctly configured."
+                    logger.error(
+                        "TightVNC Server registry value %s could not be created",
+                        config["key"],
                     )
 
         if need_restart:
@@ -199,32 +196,16 @@ def check_tightvnc_configuration(xmppobject):
             result = utils.simplecommand(cmd)
 
             if result["code"] == 0:
-                logger.debug("PL-TIGHT TightVNCServer is reconfigured and restarted.")
+                logger.info("TightVNC Server reconfigured and restarted")
             else:
-                logger.debug(
-                    "PL-TIGHT We failed to reinitialize the registry entry for TightVNCServer."
+                logger.error(
+                    "TightVNC Server reconfigured but its restart failed: %s",
+                    result["result"],
                 )
 
 
-def checktightvncversion(identifyingnumber):
-    if sys.platform.startswith("win"):
-        if identifyingnumber:
-            cmd = (
-                f"reg query hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\"
-                f'{identifyingnumber} /s | Find "DisplayVersion"'
-            )
-            result = utils.simplecommand(cmd)
-            if result["code"] == 0 and result["result"]:
-                tightvncversion = result["result"][0].strip().split()[-1]
-        else:
-            # TIGHTVNC is not installed. We will force installation by returning
-            # version 0.1
-            tightvncversion = "0.1"
-    return tightvncversion
-
-
 def updatetightvnc(xmppobject):
-    logger.info(f"PL-TIGHT Updating TightVNC Agent to version {TIGHTVNC}")
+    logger.info("Updating TightVNC to version %s", TIGHTVNC)
 
     windows_tempdir = os.path.join("c:\\", "Windows", "Temp")
     install_tempdir = tempfile.mkdtemp(dir=windows_tempdir)
@@ -243,7 +224,7 @@ def updatetightvnc(xmppobject):
             xmppobject.config.update_server,
             filename,
         )
-        logger.debug(f"PL-TIGHT Downloading {dl_url}")
+        logger.debug("Downloading TightVNC installer from %s", dl_url)
         downloader = utils.downloadfile(dl_url, os.path.join(install_tempdir, filename))
 
         # Appel de la méthode downloadurl
@@ -252,7 +233,6 @@ def updatetightvnc(xmppobject):
 
         if result:
             # Download success
-            logger.info(f"PL-TIGHT {txtmsg}")
             current_dir = os.getcwd()
             os.chdir(install_tempdir)
             install_options = "/quiet /qn /norestart"
@@ -331,15 +311,22 @@ def updatetightvnc(xmppobject):
             while True:
                 cmd_result = utils.simplecommand(cmd)
                 if cmd_result["code"] == 0:
-                    logger.info("PL-TIGHT %s installed successfully" % filename)
+                    logger.info("TightVNC %s installed", TIGHTVNC)
                     break
                 else:
-                    logger.error("PL-TIGHT Error installing %s: %s" % (filename, cmd_result["result"]))
+                    logger.warning(
+                        "TightVNC installation from %s failed, retrying in 60 seconds: %s",
+                        filename,
+                        cmd_result["result"],
+                    )
                 count += 1
                 if count > 10:
-                    logger.error("PL-TIGHT Failed to install %s after several attempts." % filename)
+                    logger.error(
+                        "TightVNC installation from %s abandoned after several attempts",
+                        filename,
+                    )
                     break
                 time.sleep(60)
         else:
             # Download error
-            logger.error(f"PL-TIGHT {txtmsg}")
+            logger.error("TightVNC installer download failed: %s", txtmsg)

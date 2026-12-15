@@ -14,7 +14,7 @@ BEFOREAGENTVERSION = "5.6.3"
 # All agent versions before that version will have the python modules updated.
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.0", "NAME": "updatepythonmodules", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.1", "NAME": "updatepythonmodules", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -22,16 +22,13 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
         return
-    logger.debug(" PL-PYMODULES ###################################################")
-    logger.debug(" PL-PYMODULES call %s from %s" % (plugin, message["from"]))
-    logger.debug(" PL-PYMODULES ###################################################")
     try:
         # Update if version is lower
         installed_version = checkagentversion()
         if Version(BEFOREAGENTVERSION) < Version(installed_version) :
             updatepythonmodules(xmppobject, installed_version)
     except Exception:
-        pass
+        logger.exception("Python modules update failed")
 
 
 def checkagentversion():
@@ -43,7 +40,6 @@ def checkagentversion():
 
 
 def updatepythonmodules(xmppobject, installed_version):
-    logger.info(" PL-PYMODULES Updating Python modules to version %s" % BEFOREAGENTVERSION)
     version_info = utils.PythonVersionInfo()
 
     if sys.platform.startswith("win"):
@@ -57,7 +53,7 @@ def updatepythonmodules(xmppobject, installed_version):
                 xmppobject.config.update_server,
                 module_to_dl,
             )
-            logger.debug(" PL-PYMODULES Downloading %s" % dl_url)
+            logger.debug("Downloading Python module from %s", dl_url)
             result, txtmsg = utils.downloadfile(
                 dl_url, os.path.join(install_tempdir, module_to_dl)
             ).downloadurl()
@@ -74,10 +70,16 @@ def updatepythonmodules(xmppobject, installed_version):
                 os.chdir(install_tempdir)
                 cmd_result = utils.simplecommand(cmd)
                 if cmd_result["code"] != 0:
-                    logger.error(" PL-PYMODULES %s: %s" % (module_to_dl, cmd_result["result"]))
+                    logger.error(
+                        "Python module %s installation failed: %s",
+                        module_to_dl,
+                        cmd_result["result"],
+                    )
+                else:
+                    logger.info("Python module %s installed", module_to_dl)
             else:
                 # Download error
-                logger.error(" PL-PYMODULES %s: %s" % (module_to_dl, txtmsg))
+                logger.error("Python module %s download failed: %s", module_to_dl, txtmsg)
     
     if sys.platform.startswith("linux"):
         python_modules = [
@@ -94,4 +96,10 @@ def updatepythonmodules(xmppobject, installed_version):
             )
             cmd_result = utils.simplecommand(cmd)
             if cmd_result["code"] != 0:
-                logger.error(" PL-PYMODULES %s: %s" % (module_to_install, cmd_result["result"]))
+                logger.error(
+                    "Python module %s installation failed: %s",
+                    module_to_install,
+                    cmd_result["result"],
+                )
+            else:
+                logger.info("Python module %s installed", module_to_install)

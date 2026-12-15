@@ -7,7 +7,7 @@ from lib.configuration import setconfigfile
 from lib.utils import set_logging_level
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.5", "NAME": "updatesettings", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.6", "NAME": "updatesettings", "TYPE": "machine"}  # fmt: skip
 
 # Examples
 # param_1 = 'add@__@agentconf.ini@__@global@__@loglevel@__@DEBUG'
@@ -24,9 +24,6 @@ nb_params = 0
 
 @set_logging_level
 def action(xmppobject, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
     msg = []
     # get the value of each parameter and update the config files
 

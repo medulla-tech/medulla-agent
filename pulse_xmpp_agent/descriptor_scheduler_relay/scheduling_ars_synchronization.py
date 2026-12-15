@@ -21,7 +21,7 @@ if sys.version_info >= (3, 0, 0):
     basestring = (str, bytes)
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.1", "NAME": "scheduling_ars_synchronization", "TYPE": "relayserver", "SCHEDULED": True}  # fmt: skip
+plugin = {"VERSION": "1.2", "NAME": "scheduling_ars_synchronization", "TYPE": "relayserver", "SCHEDULED": True}  # fmt: skip
 
 SCHEDULE = {"schedule": "*/1 * * * *", "nb": -1}
 
@@ -31,9 +31,6 @@ JSON_NAMES = ["xmppdeploy", "conf"]
 
 
 def schedule_main(xmppobject):
-    logger.debug("========scheduling_ars_synchronisation==========")
-    logger.debug(plugin)
-    logger.debug("=================================================\n")
     return
 
     # lien_obj = lncreate(

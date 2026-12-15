@@ -6,7 +6,6 @@ from lib.agentconffile import directoryconffile
 import os
 import shutil
 import logging
-import datetime
 import zipfile
 import bz2
 import gzip
@@ -14,7 +13,7 @@ import configparser
 from lib.utils import file_put_contents
 
 logger = logging.getLogger()
-plugin = {"VERSION": "2.3", "NAME": "scheduling_logsrotation", "TYPE": "all", "SCHEDULED": True}  # fmt: skip
+plugin = {"VERSION": "2.4", "NAME": "scheduling_logsrotation", "TYPE": "all", "SCHEDULED": True}  # fmt: skip
 
 # nb -1 infinie
 SCHEDULE = {"schedule": "0 */2 * * *", "nb": -1}
@@ -25,33 +24,16 @@ def schedule_main(objectxmpp):
     Rotates agent log file everyday at 12:00
     We keep 1 week worth of logs
     """
-    date = datetime.datetime.now()
-    logger.debug("=================scheduling_logsrotation=================")
-    logger.debug(f"call scheduled {plugin} at {str(date)}")
-    logger.debug(f"crontab {SCHEDULE}")
-    logger.debug("=========================================================")
     num_compteur = getattr(objectxmpp, f'num_call_{plugin["NAME"]}')
     if num_compteur == 0:
         read_config_plugin_agent(objectxmpp)
-
-    logger.debug(
-        (
-            "Parameters\n\tlog file is : %s\n"
-            "\tconfiguration file is : %s\n"
-            "\tnumber file in rotation is : %s\n"
-            "\tcompress Mode is : %s\n"
-            "\ttrigger_size is %s bytes\n"
-            "\tLevel logging %s"
-            % (
-                objectxmpp.config.logfile,
-                os.path.join(directoryconffile(), f'{plugin["NAME"]}.ini'),
-                objectxmpp.nbrotfile,
-                objectxmpp.compress,
-                objectxmpp.trigger_size,
-                logging.getLevelName(logger.getEffectiveLevel()),
-            )
+        logger.debug(
+            "Log rotation of %s is active: rotates above %s bytes, keeps %s files, compression %s",
+            objectxmpp.config.logfile,
+            objectxmpp.trigger_size,
+            objectxmpp.nbrotfile,
+            objectxmpp.compress,
         )
-    )
 
     compressionMode = objectxmpp.compress  # mode in zip, gzip, bz2, No
 
@@ -66,25 +48,18 @@ def schedule_main(objectxmpp):
         and os.path.getsize(objectxmpp.config.logfile) >= objectxmpp.trigger_size
     ):
         # check if we even need to rotate
-        logger.debug(f"start rotation log {objectxmpp.config.logfile}")
-
         for i in range(objectxmpp.nbrotfile, 0, -1):  # count backwards
-            logger.debug(f"i {i} ")
             if i == 0:
                 old_name = f"{objectxmpp.config.logfile}"
             else:
                 old_name = f"{objectxmpp.config.logfile}.{i}{compressionMode}"
             new_name = f"{objectxmpp.config.logfile}.{i + 1}{compressionMode}"
             try:
-                logger.debug(f"copy file log {old_name} to {new_name}")
                 shutil.copyfile(old_name, new_name)
             except BaseException:
                 pass
         if objectxmpp.compress == "zip":  # utilitaire unzip
             try:
-                logger.debug(
-                    f"compress {objectxmpp.config.logfile} in {objectxmpp.config.logfile}.1.zip"
-                )
                 with zipfile.ZipFile(f"{objectxmpp.config.logfile}.1.zip", "w") as f:
                     f.write(
                         objectxmpp.config.logfile,
@@ -95,9 +70,6 @@ def schedule_main(objectxmpp):
                 pass
         elif objectxmpp.compress in ["gzip", "gz"]:  # decompress to stdout zcat
             try:
-                logger.debug(
-                    f"copy file log {objectxmpp.config.logfile} to {objectxmpp.config.logfile}.1.gz"
-                )
                 with (
                     open(objectxmpp.config.logfile, "rb") as f_in,
                     gzip.open(f"{objectxmpp.config.logfile}.1.gz", "wb") as f_out,
@@ -107,9 +79,6 @@ def schedule_main(objectxmpp):
                 pass
         elif objectxmpp.compress == "bz2":  # decompress to stdout bzcat
             try:
-                logger.debug(
-                    f"copy file log {objectxmpp.config.logfile} to {objectxmpp.config.logfile}.1.bz2"
-                )
                 with (
                     open(objectxmpp.config.logfile, "rb") as f_in,
                     open(f"{objectxmpp.config.logfile}.1.bz2", "wb") as f_out,
@@ -119,22 +88,27 @@ def schedule_main(objectxmpp):
                 pass
         elif objectxmpp.compress == "no":
             try:
-                logger.debug(
-                    f"copy file log {objectxmpp.config.logfile} to {objectxmpp.config.logfile}.1"
-                )
                 shutil.copyfile(
                     objectxmpp.config.logfile, f"{objectxmpp.config.logfile}.1"
                 )
             except BaseException:
                 pass
         open(objectxmpp.config.logfile, "w").close()  # Truncate the log file
+        logger.info(
+            "Log file %s rotated, previous content archived as %s.1%s",
+            objectxmpp.config.logfile,
+            objectxmpp.config.logfile,
+            compressionMode,
+        )
 
 
 def read_config_plugin_agent(objectxmpp):
     configfilename = os.path.join(directoryconffile(), f'{plugin["NAME"]}.ini')
     if not os.path.isfile(configfilename):
-        logger.warning(f"there is no configuration file : {configfilename}")
-        logger.warning("the missing configuration file is created automatically.")
+        logger.warning(
+            "Log rotation configuration file %s is missing, creating it",
+            configfilename,
+        )
         file_put_contents(
             configfilename,
             "# file log is : %s\n"

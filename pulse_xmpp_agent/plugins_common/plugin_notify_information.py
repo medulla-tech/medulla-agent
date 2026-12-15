@@ -6,7 +6,7 @@ import os
 import logging
 from lib.utils import file_put_contents, set_logging_level
 
-plugin = {"VERSION": "1.1", "VERSIONAGENT": "2.1", "NAME": "notify_information", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.2", "VERSIONAGENT": "2.1", "NAME": "notify_information", "TYPE": "all"}  # fmt: skip
 
 logger = logging.getLogger()
 DEBUGPULSEPLUGIN = 25
@@ -14,12 +14,8 @@ DEBUGPULSEPLUGIN = 25
 
 @set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug(f'call {plugin} from {message["from"]}')
-    logger.debug(f"sessionid : {sessionid}")
-    logger.debug("###################################################")
     if "notify" in data:
-        logger.debug(f'notify : {data["notify"]}')
+        logger.debug("Notification %s received", data["notify"])
 
         if data["notify"] in ["recording_case1", "recording_case2"]:
             if objectxmpp.config.agenttype in ["relayserver"]:

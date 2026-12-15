@@ -12,19 +12,17 @@ from lib import utils
 import traceback
 
 logger = logging.getLogger()
-plugin = {"VERSION": "2.0", "NAME": "relayupdateagent", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "2.1", "NAME": "relayupdateagent", "TYPE": "relayserver"}  # fmt: skip
 
 
 def action(xmppobject, action, sessionid, data, message, dataerreur):
-    logger.debug("#################################################")
-    logger.debug(plugin)
     logger.debug(json.dumps(data, indent=4))
-    logger.debug("#################################################")
     if "subaction" in data:
         if data["subaction"] == "update_me":
             logger.info(
-                "[RELAYUPDATEAGENT] Requete update_me recue de %s pour %s"
-                % (message["from"], message.get("to", "<vide>"))
+                "Agent update request received from %s for %s",
+                message["from"],
+                message.get("to", "<empty>"),
             )
             # load version agent agentversion
             version = (
@@ -40,8 +38,10 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                 lib_count = len(data["descriptoragent"].get("lib_agent", {}))
                 script_count = len(data["descriptoragent"].get("script_agent", {}))
                 logger.info(
-                    "[RELAYUPDATEAGENT] Descripteur recu: %d programme(s), %d lib(s), %d script(s)"
-                    % (program_count, lib_count, script_count)
+                    "Agent update descriptor received with %d program(s), %d lib(s), %d script(s)",
+                    program_count,
+                    lib_count,
+                    script_count,
                 )
                 if (
                     "program_agent" in data["descriptoragent"]
@@ -114,8 +114,7 @@ def load_and_send_remote_agent_file(xmppobject, jid, filename, type, version):
         logger.error("Incorrect script type for adding to update remote agent")
         return
     logger.info(
-        "[RELAYUPDATEAGENT] Preparation transfert %s -> %s (%s)"
-        % (filename, jid, type)
+        "Preparing transfer of agent file %s to %s (%s)", filename, jid, type
     )
     if os.path.isfile(namescriptfile):
         logger.debug("File script found %s" % namescriptfile)
@@ -140,10 +139,7 @@ def load_and_send_remote_agent_file(xmppobject, jid, filename, type, version):
     msg_script_file_to_remote_agent["data"]["namescript"] = filename
     # only seul content of data is base 64
     msg_script_file_to_remote_agent["base64"] = False
-    logger.info(
-        "[RELAYUPDATEAGENT] Envoi du fichier %s vers %s"
-        % (filename, jid)
-    )
+    logger.info("Sending agent file %s to %s", filename, jid)
     try:
         xmppobject.send_message(
             mto=jid, mbody=json.dumps(msg_script_file_to_remote_agent), mtype="chat"

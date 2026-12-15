@@ -22,6 +22,9 @@ logger = logging.getLogger()
 
 
 class manage_scheduler:
+    # Heartbeat time, kept across session restarts
+    lastbeat = time.time()
+
     """
     This class manages events and it executes the scheduler plugins that are contained in
      The / descriptor_scheduler_relay or descriptor_scheduler_machine
@@ -51,20 +54,14 @@ class manage_scheduler:
                 )
             except Exception as e:
                 logging.getLogger().error(
-                    "Error json parameters listcrontabforpluginscheduled file manage_scheduler_[relay|machine].ini"
+                    "Invalid JSON in parameter listcrontabforpluginscheduled of the manage_scheduler configuration: %s",
+                    e,
                 )
-                logging.getLogger().error(str(e))
         except AttributeError as e:
-            logging.getLogger().warning(
-                "If you use the configuration to schedule some plugins,"
-                "do not forget to add conf in manage_scheduler_[relay|machine].ini for these plugins."
-                "json parameters listcrontabforpluginscheduled."
-                "and declare the configuration of the scheduler in agentconf.ini"
-                "[Plugin]"
-                "pluginlist = manage_scheduler_[relay|machine]"
+            logging.getLogger().debug(
+                "No listcrontabforpluginscheduled parameter, scheduled plugins keep their own schedule"
             )
             objcromtabconf = {}
-            logging.getLogger().warning(str(e))
 
         self.taches = []
 
@@ -90,14 +87,16 @@ class manage_scheduler:
 
         # creation repertoire si non exist
         if not os.path.exists(self.directoryschedule):
-            logging.getLogger().debug(
-                f"create directory scheduler {self.directoryschedule}"
-            )
             os.makedirs(self.directoryschedule, 0o700)
         namefile = os.path.join(self.directoryschedule, "__init__.py")
         if not os.path.exists(namefile):
             with open(namefile, "w") as fichier:
                 fichier.write("###WARNING : never delete this file")
+        excluded = getattr(self.objectxmpp.config, "excludedscheduledplugins", [])
+        if not getattr(self.objectxmpp.config, "scheduling_plugin_action", True):
+            logging.getLogger().info(
+                "All scheduled plugins are disabled by configuration, none will run"
+            )
         for x in os.listdir(self.directoryschedule):
             if x.endswith(".pyc") or not x.startswith("scheduling"):
                 continue
@@ -129,13 +128,22 @@ class manage_scheduler:
                                 fichier = open(namefilecrontabpresistence, "r")
                                 datascheduler["schedule"] = fichier.read()
                             fichier.close()
-                logging.getLogger().debug(
-                    f'load format crontab : {datascheduler["schedule"]} for plugin scheduled {datascheduler["nameplugin"]}'
-                )
+                if name in excluded:
+                    logging.getLogger().info(
+                        "Scheduled plugin %s is excluded by configuration, it will not run",
+                        name,
+                    )
+                else:
+                    logging.getLogger().debug(
+                        "Scheduled plugin %s loaded, schedule %s",
+                        datascheduler["nameplugin"],
+                        datascheduler["schedule"],
+                    )
                 self.add_event(name, datascheduler)
             except Exception as e:
-                logging.getLogger().error("\n%s" % (traceback.format_exc()))
-                logging.getLogger().error(str(e))
+                logging.getLogger().exception(
+                    "Failed to load scheduled plugin %s", name
+                )
 
     def replacecrontabdescriptor(self, descrip):
         rep = []
@@ -177,6 +185,7 @@ class manage_scheduler:
         self.taches.append(obj)
 
     def process_on_event(self):
+        self.heartbeat()
         now = datetime.now()
         secondeunix = time.mktime(now.timetuple())
         deleted = []
@@ -186,7 +195,11 @@ class manage_scheduler:
                 t["count"] = t["count"] + 1
                 if "nbcount" in t and t["nbcount"] != -1 and t["count"] > t["nbcount"]:
                     deleted.append(t)
-                    logging.getLogger().debug(f"terminate plugin {t}")
+                    logging.getLogger().debug(
+                        "Scheduled plugin %s removed after %s runs",
+                        t["name"],
+                        t["nbcount"],
+                    )
                     continue
                 cron = croniter.croniter(t["tabcron"], now)
                 nextd = cron.get_next(datetime)
@@ -195,27 +208,30 @@ class manage_scheduler:
         for y in deleted:
             self.taches.remove(y)
 
+    def heartbeat(self):
+        """Same line every 5 minutes on every machine, whatever else the log says."""
+        if time.time() - manage_scheduler.lastbeat < 300:
+            return
+        manage_scheduler.lastbeat = time.time()
+        if self.objectxmpp.is_connected():
+            logger.info(
+                "Agent alive and connected to relay %s",
+                ":".join(str(x) for x in self.objectxmpp.server_address),
+            )
+        else:
+            logger.warning("Agent alive but not connected to a relay")
+
     def call_scheduling_main(self, name, *args, **kwargs):
         if self.objectxmpp.config.scheduling_plugin_action:
             if name not in self.objectxmpp.config.excludedscheduledplugins:
-                logging.getLogger().debug(f"execution of the plugin scheduling_{name}")
                 try:
                     count = getattr(self.objectxmpp, f"num_call_scheduling_{name}")
                     count = count + 1
                 except AttributeError:
                     count = 0
-                logging.getLogger().debug(f"num_call_scheduling_{name}  {count}")
                 setattr(self.objectxmpp, f"num_call_scheduling_{name}", count)
                 mod = __import__(f"scheduling_{name}")
                 mod.schedule_main(*args, **kwargs)
-            else:
-                logging.getLogger().debug(
-                    f"The plugin {name} is not allowed to run as it has been excluded"
-                )
-        else:
-            logging.getLogger().debug(
-                f"the parameter scheduling_plugin_action does not allow the call of the plugin {name}"
-            )
 
     def call_scheduling_mainspe(self, name, *args, **kwargs):
         mod = __import__(f"scheduling_{name}")

@@ -20,38 +20,39 @@ def processcommand(command, queue_out_session, messagestr, timeout):
     try:
         message = json.loads(messagestr)
     except BaseException:
-        logger.error("\n%s" % (traceback.format_exc()))
-        logging.getLogger().error("error json")
+        logger.exception(
+            "Command not run, its session message is not valid JSON"
+        )
         sys.exit(0)
     try:
         # structure message for msgout
         msgoutsucces = {"eventMessageraw": message}
-        logging.debug("================================================")
-        logging.debug(" execution command in process")
-        logging.debug("command : \n%s" % command)
-        logging.debug("================================================")
+        logger.debug(
+            "Session %s runs a command with a timeout of %s seconds",
+            message.get("sessionid"),
+            timeout,
+        )
         cmd = cmdx(command, timeout)
         cmddecode = decode_strconsole(cmd.stdout)
         msgoutsucces["eventMessageraw"]["data"]["codeerror"] = cmd.code_error
         msgoutsucces["eventMessageraw"]["data"]["result"] = cmddecode
-        logging.debug(f"code error  {cmd.code_error}")
-        logging.debug("msg succes to manager evenement: mode 'eventMessageraw'")
+        logger.debug(
+            "Session %s command ended with code %s", message.get("sessionid"), cmd.code_error
+        )
         queue_out_session.put(msgoutsucces)
-        logging.debug("================================================")
 
     except TimeoutError:
-        logging.error(
-            f'TimeoutError process  {command} sessionid : {message["sessionid"]}'
+        logger.error(
+            "Session %s command timed out", message.get("sessionid")
         )
     except KeyboardInterrupt:
-        logging.warning(
-            f'KeyboardInterrupt process  {command} sessionid : {message["sessionid"]}'
+        logger.warning(
+            "Session %s command interrupted", message.get("sessionid")
         )
         sys.exit(0)
     except BaseException:
-        logger.error("\n%s" % (traceback.format_exc()))
-        logging.error(
-            f'error execution process {command} sessionid : {message["sessionid"]}'
+        logger.exception(
+            "Session %s command failed", message.get("sessionid")
         )
         sys.exit(0)
 
@@ -61,8 +62,10 @@ def processstepcommand(command, queue_out_session, messagestr, timeout, step):
     try:
         message = json.loads(decode_strconsole(messagestr))
     except BaseException:
-        logger.error("\n%s" % (traceback.format_exc()))
-        logging.getLogger().error("error json")
+        logger.exception(
+            "Command of step %s not run, its session message is not valid JSON",
+            step,
+        )
         sys.exit(0)
 
     try:
@@ -71,13 +74,11 @@ def processstepcommand(command, queue_out_session, messagestr, timeout, step):
         ###
         if len(workingstep) != 0:
             # structure message for msgout
-            logging.getLogger().debug(
-                "================================================"
-            )
-            logging.getLogger().debug(" execution command in process")
-            logging.getLogger().debug(f"command : {command}")
-            logging.getLogger().debug(
-                "================================================"
+            logger.debug(
+                "Deployment %s runs the command of step %s with a timeout of %s seconds",
+                message.get("sessionid"),
+                step,
+                timeout,
             )
             cmd = cmdx(command, timeout)
             workingstep["codereturn"] = cmd.code_error
@@ -96,16 +97,10 @@ def processstepcommand(command, queue_out_session, messagestr, timeout, step):
                 elif t.endswith("lastlines"):
                     nb = t.split("@")
                     nb1 = -int(nb[0])
-                    logging.getLogger().debug(
-                        f"=======lastlines============{nb1}========"
-                    )
                     workingstep[t] = os.linesep.join(result)
                 elif t.endswith("firstlines"):
                     nb = t.split("@")
                     nb1 = int(nb[0])
-                    logging.getLogger().debug(
-                        f"=======firstlines============{nb1}======="
-                    )
                     workingstep[t] = os.linesep.join(result)
             if "goto" in workingstep:
                 message["data"]["stepcurrent"] = workingstep["goto"]
@@ -116,30 +111,42 @@ def processstepcommand(command, queue_out_session, messagestr, timeout, step):
             else:
                 message["data"]["stepcurrent"] = message["data"]["stepcurrent"] + 1
 
-            logging.getLogger().debug(f'Next Step : {message["data"]["stepcurrent"]}')
+            logger.debug(
+                "Deployment %s command of step %s ended with code %s, next step is %s",
+                message.get("sessionid"),
+                step,
+                cmd.code_error,
+                message["data"]["stepcurrent"],
+            )
             msgoutsucces = {"eventMessageraw": message}
 
             msgoutsucces["eventMessageraw"]["data"]["codeerror"] = cmd.code_error
             queue_out_session.put(msgoutsucces)
         else:
-            logging.getLogger().debug(
-                "######MESSAGE error#############\n%s"
-                % json.dumps(message, indent=4, sort_keys=True)
+            logger.error(
+                "Deployment %s command not run: step %s is not in the package descriptor",
+                message.get("sessionid"),
+                step,
             )
 
     except TimeoutError:
-        logging.getLogger().error(
-            f'TimeoutError process  {command} sessionid : {message["sessionid"]}'
+        logger.error(
+            "Deployment %s command of step %s timed out",
+            message.get("sessionid"),
+            step,
         )
     except KeyboardInterrupt:
-        logging.getLogger().warning(
-            f'KeyboardInterrupt process  {command} sessionid : {message["sessionid"]}'
+        logger.warning(
+            "Deployment %s command of step %s interrupted",
+            message.get("sessionid"),
+            step,
         )
         sys.exit(0)
     except BaseException:
-        logger.error("\n%s" % (traceback.format_exc()))
-        logging.getLogger().error(
-            f'error execution process {command} sessionid : {message["sessionid"]}'
+        logger.exception(
+            "Deployment %s command of step %s failed",
+            message.get("sessionid"),
+            step,
         )
         sys.exit(0)
 
@@ -148,7 +155,6 @@ class process_on_end_send_message_xmpp:
     def __init__(self, queue_out_session):
         self.processtable = []
         self.queue_out_session = queue_out_session
-        logging.debug("manage process start")
 
     def add_processcommand(
         self,
@@ -172,10 +178,18 @@ class process_on_end_send_message_xmpp:
         messagestr = json.dumps(message)
 
         if not (step is None or isinstance(step, int)):
-            logging.error("Error Descriptor Step is not an Integer")
+            logger.error(
+                "Deployment %s command not run: step number %r is not an integer",
+                message.get("sessionid"),
+                step,
+            )
             return -1, ["Error Descriptor Step is not an Integer"]
         if tosucces is None and toerror is None:
-            logging.error("No agent to process result from queue")
+            logger.error(
+                "Deployment %s command of step %s not run: no agent set to receive its result",
+                message.get("sessionid"),
+                step,
+            )
             return -1, ["No agent to process result from queue"]
 
         try:
@@ -191,7 +205,12 @@ class process_on_end_send_message_xmpp:
             try:
                 stdout, _ = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
-                logging.error(f"Command '{command}' timed out after {timeout} seconds.")
+                logger.error(
+                    "Deployment %s command of step %s killed after a timeout of %s seconds",
+                    message.get("sessionid"),
+                    step,
+                    timeout,
+                )
                 kill_process_tree(proc.pid, parentprocess=True)
                 proc.kill()
                 try:
@@ -205,16 +224,22 @@ class process_on_end_send_message_xmpp:
             return proc.returncode, output_lines
 
         except Exception as e:
-            logging.error(f"Error executing command '{command}': {str(e)}")
+            logger.error(
+                "Deployment %s command of step %s could not be run: %s",
+                message.get("sessionid"),
+                step,
+                e,
+            )
             return -1, [f"Error executing command : {str(e)}"]
 
     def processstepcommand(self, command, queue_out_session, messagestr, timeout, step):
-        logging.getLogger().error("########processstepcommand")
         try:
             message = json.loads(messagestr)
         except BaseException:
-            logger.error("\n%s" % (traceback.format_exc()))
-            logging.getLogger().error("error json")
+            logger.exception(
+                "Command of step %s not run, its session message is not valid JSON",
+                step,
+            )
             sys.exit(0)
 
         try:
@@ -222,13 +247,11 @@ class process_on_end_send_message_xmpp:
             workingstep = next((i for i in sequence if i["step"] == step), {})
             if len(workingstep) != 0:
                 # structure message for msgout
-                logging.getLogger().debug(
-                    "================================================"
-                )
-                logging.getLogger().debug(" execution command in process")
-                logging.getLogger().debug(f"command : {command}")
-                logging.getLogger().debug(
-                    "================================================"
+                logger.debug(
+                    "Deployment %s runs the command of step %s with a timeout of %s seconds",
+                    message.get("sessionid"),
+                    step,
+                    timeout,
                 )
                 cmd = cmdx(command, timeout)
                 workingstep["codereturn"] = cmd.code_error
@@ -242,17 +265,11 @@ class process_on_end_send_message_xmpp:
                     elif t.endswith("lastlines"):
                         nb = t.split("@")
                         nb1 = -int(nb[0])
-                        logging.getLogger().debug(
-                            f"=======lastlines============{nb1}========"
-                        )
                         tab = result[nb1:]
                         workingstep[t] = os.linesep.join(tab)
                     elif t.endswith("firstlines"):
                         nb = t.split("@")
                         nb1 = int(nb[0])
-                        logging.getLogger().debug(
-                            f"=======firstlines============{nb1}======="
-                        )
                         tab = result[:nb1]
                         workingstep[t] = os.linesep.join(tab)
                 if "goto" in workingstep:
@@ -264,32 +281,42 @@ class process_on_end_send_message_xmpp:
                 else:
                     message["data"]["stepcurrent"] = message["data"]["stepcurrent"] + 1
 
-                logging.getLogger().debug(
-                    f'Next Step : {message["data"]["stepcurrent"]}'
+                logger.debug(
+                    "Deployment %s command of step %s ended with code %s, next step is %s",
+                    message.get("sessionid"),
+                    step,
+                    cmd.code_error,
+                    message["data"]["stepcurrent"],
                 )
                 msgoutsucces = {"eventMessageraw": message}
 
                 msgoutsucces["eventMessageraw"]["data"]["codeerror"] = cmd.code_error
                 queue_out_session.put(msgoutsucces)
             else:
-                logging.getLogger().debug(
-                    "######MESSAGE error#############\n%s"
-                    % json.dumps(message, indent=4, sort_keys=True)
+                logger.error(
+                    "Deployment %s command not run: step %s is not in the package descriptor",
+                    message.get("sessionid"),
+                    step,
                 )
 
         except TimeoutError:
-            logging.getLogger().error(
-                f'TimeoutError process  {command} sessionid : {message["sessionid"]}'
+            logger.error(
+                "Deployment %s command of step %s timed out",
+                message.get("sessionid"),
+                step,
             )
         except KeyboardInterrupt:
-            logging.getLogger().warning(
-                f'KeyboardInterrupt process  {command} sessionid : {message["sessionid"]}'
+            logger.warning(
+                "Deployment %s command of step %s interrupted",
+                message.get("sessionid"),
+                step,
             )
             sys.exit(0)
         except BaseException:
-            logger.error("\n%s" % (traceback.format_exc()))
-            logging.getLogger().error(
-                f'error execution process {command} sessionid : {message["sessionid"]}'
+            logger.exception(
+                "Deployment %s command of step %s failed",
+                message.get("sessionid"),
+                step,
             )
             sys.exit(0)
 
@@ -297,42 +324,44 @@ class process_on_end_send_message_xmpp:
         p.terminate()
 
     def processcommand(self, command, queue_out_session, messagestr, timeout):
-        logging.error("########processcommand")
         try:
             message = json.loads(decode_strconsole(messagestr))
         except BaseException:
-            logger.error("\n%s" % (traceback.format_exc()))
-            logging.getLogger().error("error json")
+            logger.exception(
+                "Command not run, its session message is not valid JSON"
+            )
             sys.exit(0)
         try:
             # structure message for msgout
             msgoutsucces = {"eventMessageraw": message}
-            logging.debug("================================================")
-            logging.debug(" execution command in process")
-            logging.debug(f"command : {command}")
-            logging.debug("================================================")
+            logger.debug(
+                "Session %s runs a command with a timeout of %s seconds",
+                message.get("sessionid"),
+                timeout,
+            )
             cmd = cmdx(command, timeout)
             msgoutsucces["eventMessageraw"]["data"]["codeerror"] = cmd.code_error
             cmddecode = decode_strconsole(cmd.stdout)
             msgoutsucces["eventMessageraw"]["data"]["result"] = cmddecode
-            logging.debug(f"code error  {cmd.code_error}")
-            logging.debug("msg succes to manager evenement: mode 'eventMessageraw'")
+            logger.debug(
+                "Session %s command ended with code %s",
+                message.get("sessionid"),
+                cmd.code_error,
+            )
             queue_out_session.put(msgoutsucces)
-            logging.debug("================================================")
 
         except TimeoutError:
-            logging.error(
-                f'TimeoutError process  {command} sessionid : {message["sessionid"]}'
+            logger.error(
+                "Session %s command timed out", message.get("sessionid")
             )
         except KeyboardInterrupt:
-            logging.warning(
-                f'KeyboardInterrupt process  {command} sessionid : {message["sessionid"]}'
+            logger.warning(
+                "Session %s command interrupted", message.get("sessionid")
             )
             sys.exit(0)
         except BaseException:
-            logger.error("\n%s" % (traceback.format_exc()))
-            logging.error(
-                f'error execution process {command} sessionid : {message["sessionid"]}'
+            logger.exception(
+                "Session %s command failed", message.get("sessionid")
             )
             sys.exit(0)
 
@@ -341,7 +370,6 @@ class mannageprocess:
     def __init__(self, queue_out_session):
         self.processtable = []
         self.queue_out_session = queue_out_session
-        logging.debug("manage process start")
 
     def add_processcommand(
         self,
@@ -408,9 +436,11 @@ class mannageprocess:
                 ev = eventerror
             else:
                 ev = False
-            logging.debug("================================================")
-            logging.debug(" execution command in process")
-            logging.debug("================================================")
+            logger.debug(
+                "Session %s command ended with code %s",
+                sessionid,
+                cmd.code_error,
+            )
 
             if ev is not False:
                 if "_eventype" in ev and "_eventype" == "TEVENT":
@@ -447,15 +477,12 @@ class mannageprocess:
                             ev["data"]["result"][t] = os.linesep.join(tab)
                     queue_out_session.put(ev)
         except TimeoutError:
-            logging.error(f"TimeoutError process  {command} sessionid : {sessionid}")
+            logger.error("Session %s command timed out", sessionid)
         except KeyboardInterrupt:
-            logging.warning(
-                f"KeyboardInterrupt process  {command} sessionid : {sessionid}"
-            )
+            logger.warning("Session %s command interrupted", sessionid)
             sys.exit(0)
         except BaseException:
-            logger.error("\n%s" % (traceback.format_exc()))
-            logging.error(f"error execution process {command} sessionid : {sessionid}")
+            logger.exception("Session %s command failed", sessionid)
             sys.exit(0)
 
 
@@ -487,7 +514,9 @@ class cmdx(object):
         try:
             self.timeout = int(timeout)
         except BaseException:
-            logging.warning("parameter timeout error. timeout 800s")
+            logger.warning(
+                "Command timeout %r is not a number, 800 seconds used", timeout
+            )
             self.timeout = 800
         self.timeoutbool = False
         self.code_error = 0

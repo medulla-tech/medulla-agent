@@ -39,7 +39,7 @@ from datetime import datetime
 
 from lib.utils import getRandomName
 
-plugin = {"VERSION": "1.1", "NAME": "scheduling_reflex", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
+plugin = {"VERSION": "1.2", "NAME": "scheduling_reflex", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
 
 SCHEDULE = {"schedule": "*/1 * * * *", "nb": -1}
 
@@ -76,7 +76,7 @@ def _plugin_reflex():
 
             return plugin_reflex
         except ImportError:
-            logger.error("reflex: plugin_reflex is not deployed on this machine")
+            logger.error("Reflex plugin is not deployed on this machine, no probe is measured")
             return None
 
 
@@ -94,7 +94,7 @@ def _read_json(path, default):
         with open(path, "r") as handle:
             data = json.load(handle)
     except (IOError, OSError, ValueError) as error:
-        logger.warning("reflex: %s unreadable (%s)" % (path, error))
+        logger.warning("Reflex state file %s is unreadable: %s", path, error)
         return default
     return data
 
@@ -107,7 +107,7 @@ def _write_json(path, data):
             json.dump(data, handle)
         return True
     except (IOError, OSError) as error:
-        logger.error("reflex: %s not written (%s)" % (path, error))
+        logger.error("Reflex state file %s could not be written: %s", path, error)
         return False
 
 
@@ -231,7 +231,7 @@ def _send(objectxmpp, payload):
     except Exception:
         connected = True
     if not connected:
-        logger.warning("reflex: agent not connected, message kept locally")
+        logger.debug("Reflex measures not sent, the agent is not connected")
         return False
     try:
         objectxmpp.send_message(
@@ -239,7 +239,7 @@ def _send(objectxmpp, payload):
         )
         return True
     except Exception as error:
-        logger.error("reflex: sending to %s failed: %s" % (target, error))
+        logger.error("Reflex measures could not be sent to %s: %s", target, error)
         return False
 
 
@@ -288,16 +288,14 @@ def _save_spool(reflex, measures):
     if len(measures) > MAX_SPOOL_MEASURES:
         dropped = len(measures) - MAX_SPOOL_MEASURES
         measures = measures[-MAX_SPOOL_MEASURES:]
-        logger.warning("reflex: spool full, %d oldest measure(s) dropped"
-                       % dropped)
+        logger.warning(
+            "Reflex local spool is full, the %d oldest measures were dropped", dropped
+        )
     _write_json(_state_path(reflex, SPOOL_FILENAME), {"measures": measures})
 
 
 def schedule_main(objectxmpp):
     """One reflex cycle: what is due, measured, and sent in a single message."""
-    logger.debug("==============Plugin scheduled==============")
-    logger.debug(plugin)
-    logger.debug("============================================")
     try:
         reflex = _plugin_reflex()
         if reflex is None:
@@ -331,7 +329,6 @@ def schedule_main(objectxmpp):
                     state["last_config_request"] = now
                     state["slots"] = slots
                     _write_json(state_path, state)
-            logger.debug("reflex: no probe configured yet")
             return
 
         due, slots = _due_probes(objectxmpp, probes, slots, now)
@@ -350,12 +347,10 @@ def schedule_main(objectxmpp):
             except Exception as error:
                 # One failing collector never interrupts the others, and its
                 # slot stays open: the probe comes back on the next cycle.
-                logger.error("reflex: probe %s failed: %s"
-                             % (probe_key, error))
+                logger.error("Reflex probe %s failed: %s", probe_key, error)
                 continue
             if not collected:
-                logger.warning("reflex: probe %s produced no measure"
-                               % probe_key)
+                logger.warning("Reflex probe %s produced no measure", probe_key)
                 continue
             measures.extend(collected)
             measured.append(probe_key)
@@ -380,15 +375,21 @@ def schedule_main(objectxmpp):
 
         if _send(objectxmpp, payload):
             if spooled:
-                logger.info("reflex: %d spooled measure(s) replayed"
-                            % len(spooled))
+                logger.info(
+                    "Reflex sent %d measures kept locally while the agent was disconnected",
+                    len(spooled),
+                )
                 _save_spool(reflex, [])
-            logger.info("reflex: %d measure(s) sent for %d probe(s)"
-                        % (len(spooled) + len(measures), len(due)))
+            logger.debug(
+                "Reflex sent %d measures for %d probes",
+                len(spooled) + len(measures),
+                len(due),
+            )
         else:
             _save_spool(reflex, spooled + measures)
-            logger.warning("reflex: %d measure(s) kept locally"
-                           % (len(spooled) + len(measures)))
-    except Exception as error:
-        logger.error("reflex: cycle failed with %s" % error)
-        logger.error("reflex: backtrace\n%s" % traceback.format_exc())
+            logger.warning(
+                "Reflex kept %d measures locally, they could not be sent",
+                len(spooled) + len(measures),
+            )
+    except Exception:
+        logger.exception("Reflex measure cycle failed")

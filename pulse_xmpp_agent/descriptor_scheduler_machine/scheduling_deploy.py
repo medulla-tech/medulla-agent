@@ -12,16 +12,13 @@ import traceback
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.3", "NAME": "scheduling_deploy", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
+plugin = {"VERSION": "1.4", "NAME": "scheduling_deploy", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
 
 # nb  -1 infinie
 SCHEDULE = {"schedule": "*/15 * * * *", "nb": -1}
 
 
 def schedule_main(objectxmpp):
-    logging.getLogger().debug("==============Plugin scheduled==============")
-    logging.getLogger().debug(plugin)
-    logging.getLogger().debug("============================================")
     try:
         data = objectxmpp.Deploybasesched.get_all()
 
@@ -40,12 +37,15 @@ def schedule_main(objectxmpp):
                     )
                 else:
                     logger.error(
-                        f"The value for key '{key}' is empty or invalid, possibly missing sessionid."
+                        "Deferred deployment %s has no stored data, it cannot be resumed",
+                        key,
                     )
-            except Exception as e:
-                logger.error(f"Unexpected error : {e}")
+            except Exception:
+                logger.exception(
+                    "Failed to ask the master to resume deferred deployment %s", key
+                )
 
     except Exception:
-        logging.getLogger().error("\n%s" % (traceback.format_exc()))
+        logger.exception("Failed to read the deferred deployments of this machine")
     finally:
         objectxmpp.Deploybasesched.close()

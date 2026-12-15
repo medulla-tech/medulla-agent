@@ -6,7 +6,6 @@
 import sys
 import logging
 import platform
-import traceback
 import hashlib
 
 from optparse import OptionParser
@@ -38,6 +37,11 @@ else:
     # all non-Windows platforms are supporting ANSI escapes so we use them
     logging.StreamHandler.emit = add_coloring_to_emit_ansi(logging.StreamHandler.emit)
 
+# Short level names keep the level column aligned
+logging.addLevelName(logging.WARNING, "WARN")
+logging.addLevelName(logging.CRITICAL, "FATAL")
+# asyncio debug records (selector choice) are of no use in the agent log
+logging.getLogger("asyncio").setLevel(logging.INFO)
 
 logger = logging.getLogger()
 
@@ -113,6 +117,11 @@ class global_data_process:
             if self.ProcessObj.poll() is None:
                 # The process is still running.
                 return True
+            logger.warning(
+                "Agent stopped, exit code %s, PID %s",
+                self.ProcessObj.poll(),
+                self.PIDagent,
+            )
             self.stop_process_agent()
             self.ProcessObj.wait()
             self.PIDagent = 0
@@ -133,7 +142,7 @@ class global_data_process:
                 gone, still_alive = psutil.wait_procs(children, timeout=5)
                 if is_parent:
                     try:
-                        logger.debug(f"kill parent process {parent.pid}")
+                        logger.debug("Stopping the agent, PID %s", parent.pid)
                         parent.kill()
                         parent.wait(5)
                     except:
@@ -168,14 +177,13 @@ class global_data_process:
     def display_Process(self):
         try:
             if self.ProcessObj is not None:
-                strpid = f"PID agent {self.PIDagent}"
-                logger.debug(strpid)
-                logstring = "\\_ -Launcher\n    \\_ -%s" % self.PIDagent
-                for childpid in self.pid_child:
-                    logstring = logstring + "\n\t\\_ -%s" % childpid
-                logger.debug("\n%s" % logstring)
+                logger.debug(
+                    "Agent running, %s child processes, PID %s",
+                    len(self.pid_children),
+                    self.PIDagent,
+                )
             else:
-                logger.debug("No processes started.")
+                logger.debug("No agent process running")
         except:
             pass
 
@@ -185,49 +193,53 @@ class global_data_process:
         """
         if sys.platform.startswith("win"):
             if evt == win32con.CTRL_SHUTDOWN_EVENT:
-                logger.debug("SIGNAL EVENT CTRL_SHUTDOWN_EVENT")
+                logger.info("System shutdown, stopping the agent")
                 self.terminate_process = True
                 self.stop_process_agent()
                 return True
             elif evt == win32con.CTRL_LOGOFF_EVENT:
-                logger.debug("SIGNAL EVENT CTRL_LOGOFF EVENT")
+                logger.debug("Console logoff event ignored")
                 return True
             elif evt == win32con.CTRL_BREAK_EVENT:
-                logger.debug("SIGNAL EVENT CTRL_BREAK_EVENT")
+                logger.debug("Console break event ignored")
                 return True
             elif evt == win32con.CTRL_CLOSE_EVENT:
-                logger.debug("SIGNAL EVENT CTRL_CLOSE_EVENT")
+                logger.debug("Console close event ignored")
                 return True
             elif evt == win32con.CTRL_C_EVENT:
-                logger.debug("SIGNAL EVENT CTRL_C_EVENT")
+                logger.info("Interrupted from the console, stopping the agent")
                 self.terminate_process = True
                 self.stop_process_agent()
                 return True
-            logger.debug("SIGNAL EVENT INCONUE")
+            logger.debug("Unknown console event %s", evt)
         return False
 
     def signal_handler(self, signal_in, frame):
         if signal_in in [signal.SIGINT, signal.SIGQUIT]:
-            logger.debug(f"SIGNAL EVENT {signal_in}")
+            logger.info("Signal %s received, stopping the agent", signal_in)
             self.terminate_process = True
             self.stop_process_agent()
         elif signal_in == signal.SIGHUP:
             # Check if dev mode is enabled via flag file
             dev_mode_file = "/opt/medulla/SIGHUP_DEV_MODE"
             if not os.path.exists(dev_mode_file):
-                logger.warning("SIGHUP received but SIGHUP_DEV_MODE flag not found - ignoring (production mode)")
+                logger.warning(
+                    "SIGHUP ignored, dev mode file %s not found", dev_mode_file
+                )
                 return
             # Forward SIGHUP to child processes for module reload (dev mode)
-            logger.info(f"LAUNCHER: Forwarding SIGHUP to child processes (DEV MODE)")
+            logger.info("Forwarding SIGHUP to the agent child processes (dev mode)")
             if self.ProcessObj and self.PIDagent != 0:
                 try:
                     parent = psutil.Process(self.PIDagent)
                     children = parent.children(recursive=True)
                     for child in children:
                         child.send_signal(signal.SIGHUP)
-                        logger.debug(f"Sent SIGHUP to child PID {child.pid}")
+                        logger.debug("SIGHUP sent to a child process, PID %s", child.pid)
                 except Exception as e:
-                    logger.error(f"Error sending SIGHUP to children: {e}")
+                    logger.error(
+                        "Could not forward SIGHUP to the agent child processes: %s", e
+                    )
 
 
 class base_folder:
@@ -270,7 +282,7 @@ class base_folder:
         It removes the rescue agent from the filesystem.
         """
         if self._exist_rescue():
-            logger.debug(f"We are removing the rescue agent from {self.path_rescue}")
+            logger.debug("Removing the rescue copy %s", self.path_rescue)
             shutil.rmtree(self.path_rescue)
 
     def copytree1(self, src, dst, symlinks=False, ignore=None):
@@ -293,7 +305,7 @@ class base_folder:
         See shutil.copytree documentation:
         https://docs.python.org/2/library/shutil.html#shutil.copytree
         """
-        logger.debug(f"copytree {src} ")
+        logger.debug("Copying %s to %s", src, dst)
         for item in os.listdir(src):
             s = os.path.join(src, item)
             d = os.path.join(dst, item)
@@ -313,9 +325,8 @@ class base_folder:
             dst: The destination where we copy.
         """
         if os.path.isfile(dest):
-            logger.debug(f"remove {dest}")
             os.remove(dest)
-        logger.debug(f"reinstall {src} {dest}")
+        logger.debug("Restoring %s to %s", src, dest)
         shutil.copy2(src, dest)
 
     def clean_agent_src(self):
@@ -442,50 +453,47 @@ class create_rescue_agent:
         """
         self.info._clean_rescue_agent()
         self.info._create_folder_rescue()
-        logger.debug("We are copying the file agentversion")
+        logger.debug(
+            "Saving the agent %s to the rescue copy %s",
+            self.info.path_agent,
+            self.info.path_rescue,
+        )
         src = os.path.join(self.info.path_agent, "agentversion")
         dest = os.path.join(self.info.path_rescue, "agentversion")
-        logger.debug(f"copy {src} into {dest}")
         shutil.copy2(src, dest)
 
-        logger.debug("We are copying the file JIDSUFFIXE")
         src = os.path.join(self.info.path_agent, "lib", "INFOSTMP", "JIDSUFFIXE")
         dest = os.path.join(self.info.path_rescue, "JIDSUFFIXE", "JIDSUFFIXE")
-        logger.debug(f"copy {src} into {dest}")
         shutil.copy2(src, dest)
 
-        logger.debug("We are copying the python files")
         for keysfile in self.info.files_agent:
             for files in self.info.files_agent[keysfile]:
                 src = os.path.join(self.info.path_agent, keysfile, files)
                 dest = os.path.join(self.info.path_rescue, keysfile, files)
-                logger.debug(f"copy {src} into {dest}")
                 shutil.copy2(src, dest)
 
-        logger.debug("We are copying the major python scripts")
         for files in self.info.list_script_python_for_update:
             src = os.path.join(self.info.path_agent, files)
             dest = os.path.join(self.info.path_rescue, files)
-            logger.debug(f"copy {src} into {dest}")
             shutil.copy2(src, dest)
 
-        logger.debug("We are copying the other python scripts")
         for files in self.info.files_agent_script:
             src = os.path.join(self.info.path_agent, "script", files)
             dest = os.path.join(self.info.path_rescue, "script", files)
-            logger.debug(f"copy {src} into {dest}")
             shutil.copy2(src, dest)
 
-        logger.debug("We are copying the configuration files")
         for files in self.info.list_config_file_ini:
             src = os.path.join(self.info.path_files_configuration, files)
             dest = os.path.join(self.info.path_rescue, "etc", files)
-            logger.debug(f"Copying {src} into {dest}")
             try:
                 shutil.copy2(src, dest)
             except:
                 if not install:
-                    logger.error(f"Error saving {src} to {dest}")
+                    logger.warning(
+                        "Could not save %s to the rescue copy: %s",
+                        src,
+                        sys.exc_info()[1],
+                    )
 class install_rescue_image:
     def __init__(self):
         self.info = info_rescue_reinstall()
@@ -495,46 +503,33 @@ class install_rescue_image:
         It reinstalls a working Medulla Agent based on the rescue copy.
         """
         self.info.clean_agent_src()
-        logger.debug("We are reinstalling the file agentversion")
         dest = os.path.join(self.info.path_agent, "agentversion")
         src = os.path.join(self.info.path_rescue, "agentversion")
-        logger.debug(f"reinstalling {src} into {dest}")
         self.info.remove_and_copy(src, dest)
 
-        logger.debug("We are copying the file JIDSUFFIXE")
         dest = os.path.join(self.info.path_agent, "lib", "INFOSTMP", "JIDSUFFIXE")
         src = os.path.join(self.info.path_rescue, "JIDSUFFIXE", "JIDSUFFIXE")
-        logger.debug(f"reinstalling {src} into {dest}")
         self.info.remove_and_copy(src, dest)
 
-        logger.debug("We are reintalling the python files")
         for keysfile in self.info.files_agent:
-            logger.debug(f"***************** {keysfile} ***************")
             for files in self.info.files_agent[keysfile]:
                 dest = os.path.join(self.info.path_agent, keysfile, files)
                 src = os.path.join(self.info.path_rescue, keysfile, files)
-                logger.debug(f"reinstall {src} into {dest}")
                 self.info.remove_and_copy(src, dest)
 
-        logger.debug("We are reintalling the python files")
         for files in self.info.list_script_python_for_update:
             dest = os.path.join(self.info.path_agent, files)
             src = os.path.join(self.info.path_rescue, files)
-            logger.debug(f"reinstall {src} {dest}")
             self.info.remove_and_copy(src, dest)
 
-        logger.debug("We are reintalling the other python scripts")
         for files in self.info.files_agent_script:
             dest = os.path.join(self.info.path_agent, "script", files)
             src = os.path.join(self.info.path_rescue, "script", files)
-            logger.debug(f"reinstall {src} {dest}")
             self.info.remove_and_copy(src, dest)
 
-        logger.debug("We are reintalling the configuration files")
         for files in self.info.list_config_file_ini:
             dest = os.path.join(directoryconffile(), files)
             src = os.path.join(self.info.path_rescue, "etc", files)
-            logger.debug(f"reinstall {src} {dest}")
             try:
                 self.info.remove_and_copy(src, dest)
             except:
@@ -573,9 +568,7 @@ class Update_Remote_Agent:
         for path_dir_remoteagent in dir_create:
             if not os.path.exists(path_dir_remoteagent):
                 os.makedirs(path_dir_remoteagent)
-                logging.getLogger().debug(
-                    f"Launcher: Creating folder for remote base agent : {dir_agent_base}"
-                )
+                logger.debug("Directory %s created", path_dir_remoteagent)
         if os.path.exists(os.path.join(dir_agent_base, "agentversion")):
             self.load_list_md5_agentbase()
 
@@ -689,7 +682,7 @@ def agentinfoversion(xmppobject):
           imgdescriptor, actiontxt, conf and plugins)
     """
     cmd = f'python {os.path.join(xmppobject.pathagent, "replicator.py")} -i -v'
-    logger.debug(f"cmd : {cmd}")
+    logger.debug("Running %s", cmd)
     result = simplecommand(cmd)
     resultobj = {}
     rr = [x.rstrip() for x in result["result"]]
@@ -1190,29 +1183,30 @@ def start_agent(pathagent, agent="connection", console=False, typeagent="machine
     agentfunction = programfilepath(agentfunction)
     modeagent = " -c " if console else ""
     if agent == "connection":
-        logger.debug("Starting configuration agent")
-
-        if sys.platform.startswith("linux") or sys.platform.startswith("darwin"):
-            logger.debug(
-                f"launcher for os system  {pythonexec} {agentfunction}{modeagent} -t {typeagent}"
-            )
-        else:
-            logger.debug(
-                f"launcher for os windows system {pythonexec}  {agentfunction}{modeagent} -t {typeagent}"
-            )
-        os.system(f"{pythonexec} {agentfunction}{modeagent} -t {typeagent}")
         logger.debug(
-            "Refreshing fingerprint of configuration agent after its reconfiguration"
+            "Running the configuration agent: %s %s%s -t %s",
+            pythonexec,
+            agentfunction,
+            modeagent,
+            typeagent,
         )
+        os.system(f"{pythonexec} {agentfunction}{modeagent} -t {typeagent}")
+        logger.debug("Configuration agent finished, refreshing the configuration fingerprint")
         refreshfingerprintconf("machine")
     else:
-        logger.debug("start agent machine ")
+        logger.debug(
+            "Running the agent: %s %s%s -t %s",
+            pythonexec,
+            agentfunction,
+            modeagent,
+            typeagent,
+        )
         ProcessData = global_data_process()
         ProcessData.start_process_agent(
             [pythonexec, agentfunction, modeagent, "-t", typeagent]
         )
-        logger.debug(
-            "start agent %s" % [pythonexec, agentfunction, modeagent, "-t", typeagent]
+        logger.info(
+            "Agent started, type %s, PID %s", typeagent, ProcessData.PIDagent
         )
 
 
@@ -1295,7 +1289,7 @@ if __name__ == "__main__":
     else:
         logfile = os.path.join(medullaPath(), "var", "log", defaultnamelogfile)
 
-    format = "%(asctime)s - %(levelname)s -(LAUNCHER)%(message)s"
+    format = "%(asctime)s - %(levelname)-5s - (LAUNCHER) %(message)s"
     formatter = logging.Formatter(format)
     mfile = os.path.join(os.path.dirname(os.path.realpath(__file__)), "DEBUG_LAUNCHER")
     levellog = logging.INFO
@@ -1314,21 +1308,23 @@ if __name__ == "__main__":
     if sys.platform.startswith("win"):
         result = win32api.SetConsoleCtrlHandler(ProcessData._CtrlHandler, 1)
         if result == 0:
-            logger.debug(
-                "Could not SetConsoleCtrlHandler (error %r)" % win32api.GetLastError()
+            logger.warning(
+                "Could not set the console event handler, error %r",
+                win32api.GetLastError(),
             )
-        else:
-            logger.debug("Set handler for console events.")
     elif sys.platform.startswith("linux"):
         signal.signal(signal.SIGINT, ProcessData.signal_handler)
         signal.signal(signal.SIGQUIT, ProcessData.signal_handler)
         signal.signal(signal.SIGHUP, ProcessData.signal_handler)
 
-    logger.debug("Starting the launcher")
+    logger.info(
+        "Starting the launcher, type %s, PID %s", opts.typemachine, os.getpid()
+    )
 
     if not opts.typemachine.lower() in ["machine", "relayserver"]:
         logger.error(
-            "The parameter for the -t option is wrong. It must be machine or relayserver"
+            "Invalid type %s for the -t option, expected machine or relayserver",
+            opts.typemachine,
         )
         sys.exit(1)
 
@@ -1352,25 +1348,37 @@ if __name__ == "__main__":
         ]:
             try:
                 shutil.copy(templatefileconfig, namefileconfig)
+                logger.warning(
+                    "Configuration file %s missing or invalid, replaced by the template %s",
+                    namefileconfig,
+                    templatefileconfig,
+                )
             except Exception as e:
-                logger.error(f"An error {e} occured")
+                logger.error(
+                    "Could not copy the configuration template %s to %s: %s",
+                    templatefileconfig,
+                    namefileconfig,
+                    e,
+                )
         else:
             logger.error(
-                f"The template file does not exist. We won't be able to use the autofix feature"
+                "Configuration file %s missing or invalid, no template to replace it",
+                namefileconfig,
             )
 
     if not os.path.isfile(namefileconfig):
         # The Medulla agent config file is missing. We need to reinstall the rescue.
-        logger.info(
-            "The configuration file %s is missing. Trying to reinstall the rescue agent."
-            % namefileconfig
-        )
         if opts.check_agent:
+            logger.warning(
+                "Configuration file %s missing, restoring the agent from the rescue copy",
+                namefileconfig,
+            )
             ret = install_rescue_image().reinstall_agent_rescue()
         else:
-            logger.debug("The medulla rescue agent is disabled.")
-            logger.debug("We won't be able to fix the problem.")
-            logger.debug(f"Please manually add the {namefileconfig} file.")
+            logger.error(
+                "Configuration file %s missing and rescue copy disabled, add the file manually",
+                namefileconfig,
+            )
             sys.exit(1)
 
     # first start network changed
@@ -1378,35 +1386,36 @@ if __name__ == "__main__":
     needreconfiguration = False
 
     if not networkchanged and not testagentconf(opts.typemachine):
-        logger.debug(
-            "Some configuration options are missing. You may need to add guacamole_baseurl connection/port/server' or global/relayserver_agent"
-        )
-        logger.debug("We need to reconfigure")
         testconfigurable = isValidConfFile(opts.typemachine)
         if testconfigurable:
+            logger.info("Configuration file %s is incomplete", namefileconfig)
             needreconfiguration = True
         else:
             if opts.check_agent:
+                logger.warning(
+                    "Configuration file %s is incomplete and has no configuration server, restoring the agent from the rescue copy",
+                    namefileconfig,
+                )
                 ret = install_rescue_image().reinstall_agent_rescue()
             else:
-                logger.debug("Medulla rescue agent is disabled")
+                logger.warning(
+                    "Configuration file %s is incomplete and has no configuration server, rescue copy disabled",
+                    namefileconfig,
+                )
 
     if networkchanged:
-        logger.debug("We detected modifications in the network configuration.")
+        logger.info("Network configuration changed")
         refreshfingerprint()
 
     configchanged = confchanged(opts.typemachine)
     if configchanged:
-        logger.info("We detected modifications in the configuration")
+        logger.info("Configuration file %s changed", namefileconfig)
         refreshfingerprintconf(opts.typemachine)
 
     BOOL_FILE_INSTALL = os.path.join(filePath, "BOOL_FILE_INSTALL")
     if os.path.isfile(BOOL_FILE_INSTALL):
         os.remove(BOOL_FILE_INSTALL)
         needreconfiguration = True
-
-    if networkchanged or configchanged or needreconfiguration:
-        logger.info("We start a reconfiguration of the medulla agent")
 
     testagenttype = testagentconf(opts.typemachine)
 
@@ -1418,8 +1427,8 @@ if __name__ == "__main__":
     if os.path.exists(path_reconf_nomade):
         testspeedagent = True
         logger.debug(
-            "The file %s exists. We will reconfigure at every start"
-            % path_reconf_nomade
+            "File %s found, the agent is reconfigured at every start",
+            path_reconf_nomade,
         )
 
     pathagent = os.path.join(os.path.dirname(os.path.realpath(__file__)))
@@ -1432,16 +1441,16 @@ if __name__ == "__main__":
     os.chdir(pathagent)
 
     if ProcessData.terminate_process:
-        logger.debug("Quit program")
+        logger.debug("Stopping the launcher before the agent start")
         sys.exit(0)
 
     if opts.typemachine.lower() in ["machine"]:
         if testspeedagent:
-            logger.debug("Launching the configurator agent")
+            logger.info("Reconfiguring the agent")
             start_agent(pathagent, agent="connection", console=opts.consoledebug)
 
     if ProcessData.terminate_process:
-        logger.debug("Quit program")
+        logger.debug("Stopping the launcher before the agent start")
         sys.exit(0)
 
     start_agent(
@@ -1449,7 +1458,7 @@ if __name__ == "__main__":
     )
 
     if ProcessData.terminate_process:
-        logger.debug("Quit program")
+        logger.debug("Stopping the launcher")
         sys.exit(0)
     test = 1
     time.sleep(20)
@@ -1459,13 +1468,13 @@ if __name__ == "__main__":
             # We create the rescue image if it does not exist yet.
             rescue_image.save_rescue_src()
     except:
-        logger.error("\n%s" % (traceback.format_exc()))
+        logger.exception("Could not create the rescue copy of the agent")
 
     update_rescue_on_stabilisation = False
     countcycle = 1
     while 1:
         if ProcessData.terminate_process:
-            logger.debug("Quit program on event")
+            logger.debug("Stopping the launcher")
             break
 
         ProcessData.is_alive()
@@ -1478,15 +1487,8 @@ if __name__ == "__main__":
                 ):
                     # Actions to proceed on the Linux server
                     # FIXME: Really needed ?
-                    logger.debug("monitoring memoire linux")
                     ret = simplecommand("free -m")
-                    re = [("%s\n") % x for x in ret["result"] if x != ""]
-                    res = "".join(re)
-                    logger.debug("\n%s" % res)
                     ret = simplecommand("mpstat -P ALL")
-                    re = [("%s\n") % x for x in ret["result"] if x != ""]
-                    res = "".join(re)
-                    logger.debug("\n%s" % res)
 
             if (countcycle % 18) == 0:
                 ProcessData.display_Process()
@@ -1499,39 +1501,31 @@ if __name__ == "__main__":
                         if testagentconf(opts.typemachine):
                             if opts.check_agent:
                                 try:
-                                    logger.info(
-                                        "We are saving the current agent into the rescue copy."
-                                    )
                                     rescue_image = (
                                         create_rescue_agent().save_rescue_src()
                                     )
                                     update_rescue_on_stabilisation = True
                                     logger.info(
-                                        "The copy of the rescue agent is finished."
+                                        "Agent stable, rescue copy saved"
                                     )
                                 except:
-                                    logger.error(
-                                        "We hit a backtrace when saving the rescue agent \n %s"
-                                        % traceback.format_exc()
+                                    logger.exception(
+                                        "Could not save the rescue copy of the agent"
                                     )
-                            else:
-                                logger.debug(
-                                    "The rescue agent is disabled. \n"
-                                    "We will not create an image"
-                                )
                         else:
-                            logger.error(
-                                "We cannot save the rescue copy. Something went wrong."
+                            logger.warning(
+                                "Configuration file %s is incomplete, rescue copy not saved",
+                                namefileconfig,
                             )
                 else:
                     if opts.check_agent:
-                        ProcessData.stop_process_agent()
-                        logger.debug(
-                            "We are reinstalling the agent thanks to the rescue image"
+                        logger.warning(
+                            "Agent not responding, restoring it from the rescue copy"
                         )
+                        ProcessData.stop_process_agent()
                         ret = install_rescue_image().reinstall_agent_rescue()
-                        logger.debug(
-                            "The rescue is done, now We start a reconfiguration"
+                        logger.info(
+                            "Agent restored from the rescue copy, reconfiguring and restarting it"
                         )
                         if opts.typemachine.lower() in ["machine"]:
                             start_agent(
@@ -1540,7 +1534,6 @@ if __name__ == "__main__":
                         # We could start the rescue agent with specific actions
                         # Even if the agent is not in a good state.
                         # Not yet implemented.
-                        logger.debug("We restart the Agent")
                         start_agent(
                             pathagent,
                             agent="am",
@@ -1549,13 +1542,13 @@ if __name__ == "__main__":
                         )
                     else:
                         logger.debug(
-                            "BOOL_DISABLE_RESCUE is set. Processes will not be monitored"
+                            "Agent not responding, rescue copy disabled, agent left running"
                         )
                         rescue_image = create_rescue_agent().save_rescue_src()
             else:
                 pass
         except:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception("Error while monitoring the agent")
         countcycle = countcycle + 1
         time.sleep(10)
     ProcessData.stop_process_agent()

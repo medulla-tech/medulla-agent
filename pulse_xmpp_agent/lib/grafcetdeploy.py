@@ -52,11 +52,11 @@ class grafcet:
         if not os.path.isdir(managepackage.packagedir()):
             os.makedirs(managepackage.packagedir())
         if sys.platform.startswith("win"):
-            os.system(
-                f'icacls "{managepackage.packagedir()}" /grant "*S-1-5-32-545:(OI)(CI)F" /T /C'
-            )
+            # Droits du dossier des paquets : écriture réservée à pulseuser
+            from lib.winacl import secure_packages_dir
+
+            secure_packages_dir(managepackage.packagedir())
         self.datasend = datasend
-        logging.getLogger().debug(json.dumps(self.datasend, indent=4))
         self.parameterdynamic = {}
         self.advanced_param_deploy = {}
         self.descriptorsection = {"action_section_install": -1}
@@ -149,13 +149,14 @@ class grafcet:
             self.workingstep = self.sequence[self.data["stepcurrent"]]
             self.__execstep__()  # call action workingstep
         except BaseException as e:
-            logging.getLogger().error("END DEPLOY ON ERROR INITIALISATION")
+            logger.exception(
+                "Deployment of package %s stopped by an unexpected error at step %s, session %s",
+                self.__package_label__(),
+                self.data.get("stepcurrent"),
+                self.sessionid,
+            )
             self.datasend["ret"] = 255
 
-            logging.getLogger().debug(
-                "object datasend \n%s "
-                % json.dumps(self.datasend, indent=4, sort_keys=True)
-            )
             if "jidmaster" in self.datasend["data"]:
                 # retourne resultat error to master for end session on master.
                 self.objectxmpp.send_message(
@@ -237,7 +238,9 @@ class grafcet:
                 msg_user = f'[{self.data["name"]}]-[{self.data["stepcurrent"]}]: No user connected'
             self.__affiche_message(msg_user, module="Deployment | Execution")
         except:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Failed to find the connected user for deployment %s", self.sessionid
+            )
             self.userconecter = None
             self.userstatus = None
             self.userid = None
@@ -254,7 +257,7 @@ class grafcet:
     def __initialise_user_session__(self):
         """
         Search the user of the active graphical session, only for a
-        deployment holding a step which shows a window to the user.
+        deployment holding a step which shows a notification to the user.
         """
         self.userconecter = None
         self.userid = None
@@ -288,7 +291,10 @@ class grafcet:
                 msg_user = f'[{self.data["name"]}]-[{self.data["stepcurrent"]}]: No user connected to a graphical session'
             self.__affiche_message(msg_user, module="Deployment | Execution")
         except Exception:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Failed to find the graphical session of the user for deployment %s",
+                self.sessionid,
+            )
             self.userconecter = None
             self.userid = None
             self.usersessionenv = None
@@ -316,6 +322,21 @@ class grafcet:
         if sys.platform.startswith("darwin"):
             return ["launchctl", "asuser", str(self.userid), "sudo", "-u", self.userconecter]
         raise NotImplementedError("user session launcher on %s" % sys.platform)
+
+    def __log_user_notification__(self):
+        """Says whether the step notification is shown: without a user session nobody sees it."""
+        if self.userconecter is None:
+            logger.info(
+                "Deployment %s step %s notification not shown, no user session is open",
+                self.sessionid,
+                self.workingstep["step"],
+            )
+        else:
+            logger.debug(
+                "Deployment %s step %s shows a notification in the user session",
+                self.sessionid,
+                self.workingstep["step"],
+            )
 
     def __user_session_notification_command__(self, options):
         """
@@ -383,10 +404,6 @@ class grafcet:
         info = self.data.get("descriptor", {}).get("info", {})
         section = str(info.get("type_section", "")).lower()
         if section in self.SECTION_MARKERS:
-            logger.debug(
-                "[Section] pas de selecteur dans paramdeploy, "
-                "utilisation de type_section '%s'" % section
-            )
             return section
 
         return None
@@ -426,7 +443,6 @@ class grafcet:
         available = self.__available_sections__()
 
         if not available:
-            logger.debug("[Section] aucun marqueur de section, demarrage au step 0")
             return True
 
         requested = self.__requested_section__()
@@ -438,15 +454,14 @@ class grafcet:
             if requested is None:
                 # Seule une section hors priorite est declaree, typiquement launch.
                 requested = next(iter(available))
-            logger.debug(
-                "[Section] aucun selecteur, section retenue par priorite : '%s' "
-                "(disponibles : %s)" % (requested, ", ".join(sorted(available)))
-            )
         elif requested not in available:
             dispo = ", ".join(sorted(available))
             logger.error(
-                "[Section] section demandee '%s' absente du descripteur "
-                "(disponibles : %s)" % (requested, dispo)
+                "Package %s has no %s section, available sections are %s, session %s",
+                self.__package_label__(),
+                requested,
+                dispo,
+                self.sessionid,
             )
             self.__affiche_message(
                 '[%s]: ERREUR - section "%s" absente du descripteur '
@@ -458,14 +473,23 @@ class grafcet:
             return False
 
         self.parameterdynamic["section"] = requested
+        logger.debug(
+            "Deployment %s of package %s runs the %s section",
+            self.sessionid,
+            self.__package_label__(),
+            requested,
+        )
 
         marker_step = available[requested]
         entry_step = marker_step + 1
 
         if entry_step >= len(self.sequence):
             logger.error(
-                "[Section] section '%s' vide, marqueur au step %s sans etape "
-                "suivante" % (requested, marker_step)
+                "Package %s has an empty %s section, nothing after step %s, session %s",
+                self.__package_label__(),
+                requested,
+                marker_step,
+                self.sessionid,
             )
             self.__affiche_message(
                 '[%s]: ERREUR - section "%s" vide' % (self.data["name"], requested),
@@ -504,7 +528,9 @@ class grafcet:
                 self.objectxmpp.session.reactualisesession(self.sessionid, ticks)
                 objsession.sauvesession()
         except Exception:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Failed to extend the lifetime of deployment session %s", self.sessionid
+            )
 
     def __execstep__(self):
         # call function self.workingstep['action']
@@ -605,9 +631,10 @@ class grafcet:
                 datajson["completed"] = datajson["completed"] + 1
             else:
                 datajson["completed"] = 1
-        except Exception as e:
-            logging.getLogger().error(str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+        except Exception:
+            logger.exception(
+                "Failed to mark a step as completed in deployment %s", self.sessionid
+            )
 
     def __detect_connected_users__(self):
         """
@@ -649,7 +676,9 @@ class grafcet:
                     if console_user and console_user != "root":
                         users.append(console_user)
         except (OSError, ValueError, TypeError, KeyError, IndexError):
-            logger.error("\n%s", traceback.format_exc())
+            logger.exception(
+                "Failed to list the connected users for deployment %s", self.sessionid
+            )
 
         users = sorted({user for user in users if user})
         if users:
@@ -689,7 +718,9 @@ class grafcet:
                     if match:
                         return int(match.group(1))
         except (OSError, ValueError, TypeError, KeyError, IndexError):
-            logger.error("\n%s", traceback.format_exc())
+            logger.exception(
+                "Failed to read the boot time for deployment %s", self.sessionid
+            )
         return None
 
     def __target_release__(self):
@@ -973,8 +1004,10 @@ class grafcet:
         for t in re.findall("@@@VRW@@@.*?@@@VRW@@@", cmd):
             if not sys.platform.startswith("win"):
                 cmd = cmd.replace(t, "")
-                logging.warning(
-                    "bad descriptor : Registry update only works on Windows"
+                logger.warning(
+                    "Package %s reads a Windows registry value on a system that is not Windows, value left empty, session %s",
+                    self.__package_label__(),
+                    self.sessionid,
                 )
             else:
                 import winreg
@@ -995,8 +1028,10 @@ class grafcet:
         for t in re.findall("@@@TRW@@@.*?@@@TRW@@@", cmd):
             if not sys.platform.startswith("win"):
                 cmd = cmd.replace(t, " ")
-                logging.warning(
-                    "bad descriptor : Registry update only works on Windows"
+                logger.warning(
+                    "Package %s reads a Windows registry type on a system that is not Windows, value left empty, session %s",
+                    self.__package_label__(),
+                    self.sessionid,
                 )
             else:
                 import winreg
@@ -1103,8 +1138,12 @@ class grafcet:
             "source": "grafcetdeploy",
         }
 
-        logger.info("PLUGIN_CALL dispatch: plugin=%s payload=%s", plugin_name,
-                    json.dumps(payload_data, sort_keys=True))
+        logger.debug(
+            "Deployment %s calls plugin %s at step %s",
+            self.sessionid,
+            plugin_name,
+            payload_data["deploy_step"],
+        )
 
         dataerror = {
             "action": f"result{plugin_name}",
@@ -1150,7 +1189,12 @@ class grafcet:
                     self.workingstep = self.sequence[self.data["stepcurrent"]]
                     return 0
                 valstep = valstep + 1
-            logging.getLogger().error("inconsistency in descriptor")
+            logger.error(
+                "Package %s jumps to step %s which does not exist, session %s",
+                self.__package_label__(),
+                val,
+                self.sessionid,
+            )
             self.terminate(
                 -1,
                 False,
@@ -1173,7 +1217,11 @@ class grafcet:
                         self.workingstep = self.sequence[self.data["stepcurrent"]]
                         return 0
                     valstep = valstep + 1
-                    logging.getLogger().error("inconsistency in descriptor")
+                logger.error(
+                    "Package %s has no final success step to jump to, session %s",
+                    self.__package_label__(),
+                    self.sessionid,
+                )
                 return 5
             elif val == "error":
                 for step_in_sequence in self.sequence:
@@ -1182,22 +1230,33 @@ class grafcet:
                         self.workingstep = self.sequence[self.data["stepcurrent"]]
                         return 0
                     valstep = valstep + 1
-                    logging.getLogger().error("inconsistency in descriptor")
+                logger.error(
+                    "Package %s has no final error step to jump to, session %s",
+                    self.__package_label__(),
+                    self.sessionid,
+                )
                 return 5
             else:
                 for step_in_sequence in self.sequence:
                     if step_in_sequence["actionlabel"] == val:
                         self.data["stepcurrent"] = int(step_in_sequence["step"])
-                        logging.getLogger().debug(
-                            f'goto step {self.data["stepcurrent"]}'
-                        )
                         self.workingstep = self.sequence[self.data["stepcurrent"]]
                         return 0
                 valstep = valstep + 1
-                logging.getLogger().error("inconsistency in descriptor")
+                logger.error(
+                    "Package %s jumps to label %s which does not exist, session %s",
+                    self.__package_label__(),
+                    val,
+                    self.sessionid,
+                )
                 return 5
         else:
-            logging.getLogger().error("label error")
+            logger.error(
+                "Package %s jumps to an invalid target %r, session %s",
+                self.__package_label__(),
+                val,
+                self.sessionid,
+            )
             self.data["stepcurrent"] = self.data["stepcurrent"] + 1
             return 5
 
@@ -1253,9 +1312,9 @@ class grafcet:
             path = self.datasend["data"].get("path", "")
             uuid = os.path.basename(path) if path else ""
             if not uuid:
-                logger.info(
-                    "Kiosk not notified for session %s: no package path"
-                    % self.sessionid
+                logger.warning(
+                    "Kiosk not told the end of deployment %s: package path missing",
+                    self.sessionid,
                 )
                 return
 
@@ -1274,18 +1333,20 @@ class grafcet:
                 "ret": 0,
                 "base64": False,
             }
-            logger.info(
-                "Notifying kiosk: deployment of %s ended (ret=%s) actions=%s"
-                % (uuid, ret, actions)
+            logger.debug(
+                "Kiosk told the end of deployment %s of package %s, code %s, buttons %s",
+                self.sessionid,
+                uuid,
+                ret,
+                actions,
             )
             send_data_tcp(
                 json.dumps(msgkiosk), port=self.objectxmpp.config.kiosk_local_port
             )
         except Exception:
             # A missing kiosk must never take the deployment down with it.
-            logger.error(
-                "Kiosk notification failed for session %s\n%s"
-                % (self.sessionid, traceback.format_exc())
+            logger.exception(
+                "Failed to tell the kiosk the end of deployment %s", self.sessionid
             )
 
     def terminate(self, ret, clear=True, msgstate=""):
@@ -1294,6 +1355,30 @@ class grafcet:
         send msg to log sequence
         Clean client disk packages (ie clear)
         """
+        if ret == 0:
+            logger.info(
+                "Deployment of package %s finished successfully, session %s",
+                self.__package_label__(),
+                self.sessionid,
+            )
+        elif msgstate == "end error" and getattr(self, "lastcommandstep", None):
+            step, label, codereturn = self.lastcommandstep
+            logger.error(
+                "Deployment of package %s failed after step %s (%s) returned code %s, session %s",
+                self.__package_label__(),
+                step,
+                label,
+                codereturn,
+                self.sessionid,
+            )
+        else:
+            logger.error(
+                "Deployment of package %s failed with code %s, session %s: %s",
+                self.__package_label__(),
+                ret,
+                self.sessionid,
+                msgstate or "no detail",
+            )
         # Kiosk deployments get a "commandkiosk" sessionid (plugin_resultkiosk).
         # Done before "path" is deleted below, as it holds the package uuid.
         if str(self.sessionid).startswith("commandkiosk"):
@@ -1302,7 +1387,6 @@ class grafcet:
         self.__clean_protected()
         restarmachine = False
         shutdownmachine = False
-        # print "TERMINATE %s"%json.dumps(self.datasend, indent = 4)
         if (
             "advanced" in self.datasend["data"]
             and "shutdownrequired" in self.datasend["data"]["advanced"]
@@ -1347,9 +1431,6 @@ class grafcet:
             )
         try:
             self.objectxmpp.session.clearnoevent(self.sessionid)
-            logging.getLogger().debug(
-                f'terminate install package {self.datasend["data"]["descriptor"]["info"]["name"]}'
-            )
             self.datasend["action"] = "result" + self.datasend["action"]
             if "quitonerror" not in self.datasend["data"]["descriptor"]["info"]:
                 quiterror = True
@@ -1418,10 +1499,12 @@ class grafcet:
             self.objectxmpp.sendbigdatatoagent(
                 self.objectxmpp.sub_logger, json.dumps(logstruct), segment_size=65535
             )
-        except Exception as e:
-            logging.getLogger().error(str(e))
+        except Exception:
             err = str(traceback.format_exc())
-            logger.error("\n%s" % (err))
+            logger.exception(
+                "Failed to close deployment %s and send its result to the log substitute",
+                self.sessionid,
+            )
             logstruct = copy.deepcopy(self.datasend)
             logstruct["data"]["action"] = logstruct["action"]
             logstruct["action"] = "xmpplog"
@@ -1457,10 +1540,11 @@ class grafcet:
                 mbody=json.dumps(datas),
                 mtype="chat",
             )
-        except Exception as e:
-            logging.getLogger().error(str(e))
-            err = str(traceback.format_exc())
-            logger.error("\n%s" % (err))
+        except Exception:
+            logger.exception(
+                "Failed to send the result of deployment %s to the master",
+                self.sessionid,
+            )
         try:
             datapackage = self.datasend
             mach = self.datasend["data"]["jidmachine"]
@@ -1468,8 +1552,6 @@ class grafcet:
             if msgstate != "":
                 datapackage["msgstate"] = {"msg": msgstate, "quitonerror": quiterror}
             datapackage["action"] = "applicationdeploymentjson"
-
-            # print "signal grafcet terminate%s" % datapackage
 
             if shutdownmachine:
                 self.__affiche_message(
@@ -1483,36 +1565,90 @@ class grafcet:
                     mtype="chat",
                 )
 
-        except Exception as e:
-            logging.getLogger().error(str(e))
-            err = str(traceback.format_exc())
-            logger.error("\n%s" % (err))
+        except Exception:
+            logger.exception(
+                "Failed to chain deployment %s to its next package", self.sessionid
+            )
         try:
             if shutdownmachine:
                 shutdown_command()
-        except Exception as e:
-            logging.getLogger().error(str(e))
-            err = str(traceback.format_exc())
-            logger.error("\n%s" % (err))
+        except Exception:
+            logger.exception(
+                "Failed to shut the machine down after deployment %s", self.sessionid
+            )
         try:
             if restarmachine:
                 reboot_command()
-        except Exception as e:
-            logging.getLogger().error(str(e))
-            err = str(traceback.format_exc())
-            logger.error("\n%s" % (err))
-
-    def steplog(self):
-        """inscrit log"""
-        logging.getLogger().debug(
-            "deploy %s on machine %s [%s] STEP %s\n %s "
-            % (
-                self.data["descriptor"]["info"]["name"],
-                self.objectxmpp.boundjid.bare,
-                self.sessionid,
-                self.workingstep["step"],
-                json.dumps(self.workingstep, indent=4, sort_keys=True),
+        except Exception:
+            logger.exception(
+                "Failed to reboot the machine after deployment %s", self.sessionid
             )
+
+    def __package_label__(self):
+        try:
+            label = self.data["descriptor"]["info"]["name"]
+        except (KeyError, TypeError):
+            label = ""
+        return label or self.data.get("name", "")
+
+    def steplog(self, command=None):
+        """
+        Writes the step that just ran in the log file, to call before the jump to the next step.
+        A step that ran a command gives its return code only, neither the command nor
+        its output (both may hold a secret); any other step gives its parameters.
+        """
+        step = self.workingstep
+        label = step.get("actionlabel") or step.get("action", "")
+        if command is None:
+            command = step.get("command")
+        codereturn = step.get("codereturn")
+        if command and codereturn not in (None, ""):
+            # Kept for the error line written when the deployment ends in failure
+            self.lastcommandstep = (step["step"], label, codereturn)
+        if not logger.isEnabledFor(logging.DEBUG):
+            return
+        if not command or codereturn in (None, ""):
+            logger.debug(
+                "Deployment %s of package %s, step %s (%s) done with parameters:\n%s",
+                self.sessionid,
+                self.__package_label__(),
+                step["step"],
+                label,
+                json.dumps(
+                    {
+                        k: v
+                        for k, v in step.items()
+                        if k
+                        not in (
+                            "command",
+                            "script",
+                            "script_source",
+                            "message",
+                            "titlemessage",
+                        )
+                    },
+                    indent=4,
+                    sort_keys=True,
+                    default=str,
+                ),
+            )
+            return
+        logger.debug(
+            "Deployment %s of package %s, step %s (%s) returned code %s",
+            self.sessionid,
+            self.__package_label__(),
+            step["step"],
+            label,
+            codereturn,
+        )
+
+    def __log_branch__(self, trace, target):
+        logger.debug(
+            "Deployment %s of package %s, step %s: %s",
+            self.sessionid,
+            self.__package_label__(),
+            self.workingstep["step"],
+            ", ".join(list(trace or []) + [target]),
         )
 
     def __terminateifcompleted__(self, workingstep):
@@ -1529,21 +1665,15 @@ class grafcet:
             elif t.endswith("lastlines"):
                 nb = t.split("@")
                 nb1 = -int(nb[0])
-                logging.getLogger().debug(
-                    f"=======lastlines============{nb1}============================="
-                )
                 tab = listresult[nb1:]
                 workingstepinfo[t] = os.linesep.join(tab)
             elif t.endswith("firstlines"):
                 nb = t.split("@")
                 nb1 = int(nb[0])
-                logging.getLogger().debug(
-                    f"=======firstlines============{nb1}============================="
-                )
                 tab = listresult[:nb1]
                 workingstepinfo[t] = os.linesep.join(tab)
 
-    def __jump_to_label__(self, label: str) -> bool:
+    def __jump_to_label__(self, label: str, trace=None) -> bool:
         """
         Jump to a step having actionlabel == label.
         Returns True if a jump occurred, otherwise False.
@@ -1552,7 +1682,12 @@ class grafcet:
 
         for step in self.sequence:
             if step.get("actionlabel") == label:
-                self.__log_and_notify__("debug",f"Branching to {label} at step {step['step']}")
+                self.__log_and_notify__(
+                    "debug",
+                    f"Branching to {label} at step {step['step']}",
+                    tofile=False,
+                )
+                self.__log_branch__(trace, f"going to step {step['step']} ({label})")
                 self.__search_Next_step_int__(step["step"])
                 self.__execstep__()
                 return True
@@ -1570,7 +1705,7 @@ class grafcet:
         else:
             return self.__jump_to_label__("END_ERROR")
 
-    def __jump_to_next_step__(self) -> bool:
+    def __jump_to_next_step__(self, trace=None) -> bool:
         """
         Jump to next step in sequence.
         If next step contains special action sections,
@@ -1587,13 +1722,15 @@ class grafcet:
         ]
 
         if not next_steps:
-            self.__log_and_notify__("debug","No next step found.")
+            self.__log_and_notify__("debug", "No next step found.", tofile=False)
             return False
 
         # Prendre la plus proche
         next_step = sorted(next_steps, key=lambda x: x["step"])[0]
 
-        self.__log_and_notify__("debug",f"Next step detected: {next_step['step']}")
+        self.__log_and_notify__(
+            "debug", f"Next step detected: {next_step['step']}", tofile=False
+        )
 
         # Vérification des sections spéciales
         special_sections = {
@@ -1605,27 +1742,36 @@ class grafcet:
         if any(section in next_step for section in special_sections):
             self.__log_and_notify__("debug",
                 "Next step contains install/uninstall/update section. "
-                "Redirecting to END_SUCCESS."
+                "Redirecting to END_SUCCESS.",
+                tofile=False,
             )
-            return self.__jump_to_label__("END_SUCCESS")
+            return self.__jump_to_label__(
+                "END_SUCCESS",
+                list(trace or [])
+                + [f"next step {next_step['step']} opens another section"],
+            )
 
         # Sinon saut normal
-        self.__log_and_notify__("debug", f"Branching to next step {next_step['step']}")
+        self.__log_and_notify__(
+            "debug", f"Branching to next step {next_step['step']}", tofile=False
+        )
+        self.__log_branch__(trace, f"going to step {next_step['step']}")
         self.__search_Next_step_int__(next_step["step"])
         self.__execstep__()
         return True
 
 
-    def __log_and_notify__(self, level: str, message: str):
+    def __log_and_notify__(self, level: str, message: str, tofile: bool = True):
         """
         Central logging + notification handler.
 
         Parameters:
             level   : "debug", "info", "warning", "error"
             message : message body (without prefix formatting)
+            tofile  : False sends the notification without writing the log file
 
         Behavior:
-            - Always logs via Python logger
+            - Logs via Python logger unless tofile is False
             - Sends notification via __affiche_message
             - DEBUG notifications are sent only if logger level allows DEBUG
         """
@@ -1637,12 +1783,20 @@ class grafcet:
         )
 
         level = level.lower()
+        logargs = (
+            "Deployment %s of package %s, step %s: %s",
+            self.sessionid,
+            self.__package_label__(),
+            self.workingstep["step"],
+            message,
+        )
 
         # -----------------------------
         # DEBUG
         # -----------------------------
         if level == "debug":
-            logger.debug(formatted_message)
+            if tofile:
+                logger.debug(*logargs)
 
             if logger.isEnabledFor(logging.DEBUG):
                 self.__affiche_message(
@@ -1654,7 +1808,7 @@ class grafcet:
         # INFO
         # -----------------------------
         elif level == "info":
-            logger.info(formatted_message)
+            logger.info(*logargs)
             self.__affiche_message(
                 formatted_message,
                 module="Deployment | Execution | Info",
@@ -1664,7 +1818,7 @@ class grafcet:
         # WARNING
         # -----------------------------
         elif level == "warning":
-            logger.warning(formatted_message)
+            logger.warning(*logargs)
             self.__affiche_message(
                 formatted_message,
                 module="Deployment | Execution | Warning",
@@ -1674,7 +1828,7 @@ class grafcet:
         # ERROR
         # -----------------------------
         elif level == "error":
-            logger.error(formatted_message)
+            logger.error(*logargs)
             self.__affiche_message(
                 formatted_message,
                 module="Deployment | Execution | Error",
@@ -1682,7 +1836,10 @@ class grafcet:
 
         else:
             logger.error(
-                f"Invalid log level '{level}' used in __log_and_notify__"
+                "Deployment %s message dropped, unknown log level %s: %s",
+                self.sessionid,
+                level,
+                message,
             )
 
     def __Go_to_by_jump_succes_and_error__(self, returncode):
@@ -1728,7 +1885,9 @@ class grafcet:
         """
 
         logger = logging.getLogger()
-        self.__log_and_notify__("debug",f"[GoTo] Received return code: {returncode}")
+        self.__log_and_notify__(
+            "debug", f"[GoTo] Received return code: {returncode}", tofile=False
+        )
 
         # ==========================================================
         # Package presence check (notification level only)
@@ -1751,8 +1910,10 @@ class grafcet:
             returncode = int(returncode)
         except (TypeError, ValueError):
             logger.warning(
-                f"[GoTo] Invalid return code '{returncode}'. "
-                "Return code must be convertible to integer. Defaulting to 0."
+                "Deployment %s step %s returned a code that is not a number, %r, 0 used instead",
+                self.sessionid,
+                self.workingstep["step"],
+                returncode,
             )
 
             self.__affiche_message(
@@ -1763,7 +1924,10 @@ class grafcet:
             )
 
             returncode = 0
-        self.__log_and_notify__("debug", f"[GoTo] Normalized return code: {returncode}")
+        self.__log_and_notify__(
+            "debug", f"[GoTo] Normalized return code: {returncode}", tofile=False
+        )
+        trace = [f"return code {returncode}"]
 
         self.workingstep["completed"] = True
         self.workingstep["successed"] = True
@@ -1791,7 +1955,6 @@ class grafcet:
                 continue
 
             condition_part = key.split("@", 1)[1].strip()
-            logger.debug(f"[GoTo] Evaluating condition: '{condition_part}'")
 
             # ======================================================
             # 3.1️⃣ Interval handling
@@ -1806,7 +1969,10 @@ class grafcet:
 
                 if not interval_match:
                     logger.warning(
-                        f"[GoTo] Invalid interval format '{condition_part}'."
+                        "Deployment %s step %s has an unreadable return code interval %s, condition ignored",
+                        self.sessionid,
+                        self.workingstep["step"],
+                        condition_part,
                     )
 
                     self.__affiche_message(
@@ -1821,11 +1987,17 @@ class grafcet:
                 start = int(interval_match.group(2))
                 end = int(interval_match.group(3))
 
-                self.__log_and_notify__("debug", f"[GoTo] Interval detected: {op_symbol} {start},{end}")
+                self.__log_and_notify__(
+                    "debug",
+                    f"[GoTo] Interval detected: {op_symbol} {start},{end}",
+                    tofile=False,
+                )
                 if start > end:
                     logger.warning(
-                        f"[GoTo] Invalid interval '{condition_part}' "
-                        f"(start greater than end)."
+                        "Deployment %s step %s has a return code interval %s whose start is above its end, condition ignored",
+                        self.sessionid,
+                        self.workingstep["step"],
+                        condition_part,
                     )
 
                     self.__affiche_message(
@@ -1843,12 +2015,18 @@ class grafcet:
                 )
 
                 if matched:
-                    self.__log_and_notify__("debug",
-                                             f"[GoTo] Interval MATCHED → Jumping to '{self.workingstep[key]}'"
+                    self.__log_and_notify__(
+                        "debug",
+                        f"[GoTo] Interval MATCHED → Jumping to '{self.workingstep[key]}'",
+                        tofile=False,
                     )
-                    return self.__jump_to_label__(self.workingstep[key])
+                    trace.append(f'condition "{op_symbol} {start},{end}" matched')
+                    return self.__jump_to_label__(self.workingstep[key], trace)
 
-                self.__log_and_notify__("debug","[GoTo] Interval NOT matched")
+                self.__log_and_notify__(
+                    "debug", "[GoTo] Interval NOT matched", tofile=False
+                )
+                trace.append(f'condition "{op_symbol} {start},{end}" not matched')
                 continue
 
             # ======================================================
@@ -1857,7 +2035,11 @@ class grafcet:
             if condition_part.lstrip("-").isdigit():
                 op_symbol = "=="
                 value = int(condition_part)
-                self.__log_and_notify__("debug",f"[GoTo] Default equality comparison: == {value}")
+                self.__log_and_notify__(
+                    "debug",
+                    f"[GoTo] Default equality comparison: == {value}",
+                    tofile=False,
+                )
             else:
                 match = re.match(
                     r'(==|!=|>=|<=|>|<|=|!)?\s*(-?\d+)$',
@@ -1866,7 +2048,10 @@ class grafcet:
 
                 if not match:
                     logger.warning(
-                        f"[GoTo] Invalid condition format '{condition_part}'."
+                        "Deployment %s step %s has an unreadable return code condition %s, condition ignored",
+                        self.sessionid,
+                        self.workingstep["step"],
+                        condition_part,
                     )
 
                     self.__affiche_message(
@@ -1881,7 +2066,11 @@ class grafcet:
 
                 if op_symbol not in operators:
                     logger.warning(
-                        f"[GoTo] Unsupported operator '{op_symbol}'."
+                        "Deployment %s step %s uses an unknown operator %s in return code condition %s, condition ignored",
+                        self.sessionid,
+                        self.workingstep["step"],
+                        op_symbol,
+                        condition_part,
                     )
 
                     self.__affiche_message(
@@ -1892,18 +2081,28 @@ class grafcet:
                     )
                     continue
 
-                self.__log_and_notify__("debug",f"[GoTo] Operator detected: {op_symbol} {value}")
+                self.__log_and_notify__(
+                    "debug",
+                    f"[GoTo] Operator detected: {op_symbol} {value}",
+                    tofile=False,
+                )
 
             # ======================================================
             # 3.3️⃣ Evaluate operator
             # ======================================================
             if operators[op_symbol](returncode, value):
-                self.__log_and_notify__("debug",
-                    f"[GoTo] Condition MATCHED → Jumping to '{self.workingstep[key]}'"
+                self.__log_and_notify__(
+                    "debug",
+                    f"[GoTo] Condition MATCHED → Jumping to '{self.workingstep[key]}'",
+                    tofile=False,
                 )
-                return self.__jump_to_label__(self.workingstep[key])
+                trace.append(f'condition "{op_symbol} {value}" matched')
+                return self.__jump_to_label__(self.workingstep[key], trace)
 
-            self.__log_and_notify__("debug","[GoTo] Condition NOT matched")
+            self.__log_and_notify__(
+                "debug", "[GoTo] Condition NOT matched", tofile=False
+            )
+            trace.append(f'condition "{op_symbol} {value}" not matched')
 
         # ==========================================================
         # 4️⃣ No condition matched
@@ -1915,11 +2114,18 @@ class grafcet:
         #     self.__log_and_notify__("debug","[GoTo] Jump executed via __jump_on_returncode_success__.")
         #     return True
 
-        self.__log_and_notify__("debug","[GoTo] Attempting jump to next step.")
-        result = self.__jump_to_next_step__()
+        self.__log_and_notify__(
+            "debug", "[GoTo] Attempting jump to next step.", tofile=False
+        )
+        result = self.__jump_to_next_step__(trace)
 
         if not result:
-            logger.error("[GoTo] No jump destination found.")
+            logger.error(
+                "Deployment %s of package %s has no step to go to after step %s",
+                self.sessionid,
+                self.__package_label__(),
+                self.workingstep["step"],
+            )
             self.__affiche_message(
                 f'[{self.data["name"]}]-[{self.workingstep["step"]}]: '
                 f'ERROR - No valid jump destination found.',
@@ -2055,7 +2261,11 @@ class grafcet:
             self.steplog()
             self.__Etape_Next_in__()
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_pwd_package at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2089,7 +2299,11 @@ class grafcet:
             self.__execstep__()
             return
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_section_install at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2123,7 +2337,11 @@ class grafcet:
             self.__execstep__()
             return
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_section_uninstall at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2157,7 +2375,11 @@ class grafcet:
             self.__execstep__()
             return
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_section_update at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2191,7 +2413,11 @@ class grafcet:
             self.__execstep__()
             return
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_section_launch at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2215,7 +2441,6 @@ class grafcet:
                 return
             self.__protected()
             self.__action_completed__(self.workingstep)
-            print(self.workingstep)
             if "comment" in self.workingstep:
                 self.workingstep["comment"] = self.replaceTEMPLATE(
                     self.workingstep["comment"]
@@ -2230,7 +2455,11 @@ class grafcet:
             self.steplog()
             self.__Etape_Next_in__()
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_comment at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2266,8 +2495,11 @@ class grafcet:
             self.steplog()
             self.__Etape_Next_in__()
         except Exception as e:
-            logging.getLogger().error(str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_set_environ at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2315,8 +2547,11 @@ class grafcet:
             self.steplog()
             self.__Etape_Next_in__()
         except Exception as e:
-            logging.getLogger().error(str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_set_config_file at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2342,8 +2577,11 @@ class grafcet:
             self.steplog()
             self.__Etape_Next_in__()
         except Exception as e:
-            logging.getLogger().error(str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_no_operation at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2405,6 +2643,7 @@ class grafcet:
                 f'[{self.data["name"]}]-[{self.workingstep["step"]}]: Extracting {self.workingstep["filename"]} to directory {self.workingstep["pathdirectorytounzip"]}',
                 module="Deployment | Error | Execution",
             )
+            self.steplog()
             if "goto" in self.workingstep:
                 self.__search_Next_step_int__(self.workingstep["goto"])
                 self.__execstep__()
@@ -2416,10 +2655,14 @@ class grafcet:
                 self.__execstep__()
             else:
                 self.__Etape_Next_in__()
-                self.steplog()
         except Exception as e:
             self.workingstep["@resultcommand"] = traceback.format_exc()
-            logging.getLogger().error(str(e))
+            logger.error(
+                "Deployment %s failed to extract an archive at step %s: %s",
+                self.sessionid,
+                self.workingstep["step"],
+                e,
+            )
             self.__affiche_message(
                 f'[{self.data["name"]}]-[{self.workingstep["step"]}]: Error extracting {self.workingstep["filename"]} to directory {self.workingstep["pathdirectorytounzip"]}',
                 module="Deployment | Error | Execution",
@@ -2429,7 +2672,6 @@ class grafcet:
                 self.__execstep__()
             else:
                 self.__Etape_Next_in__()
-                self.steplog()
 
     def actionprocessscript(self):
         """
@@ -2466,16 +2708,22 @@ class grafcet:
                     )
                 except BaseException:
                     self.workingstep["timeout"] = 800
-                logging.getLogger().warning(
-                    f'timeout missing : default value {self.workingstep["timeout"]}s'
+                logger.debug(
+                    "Deployment %s step %s has no timeout, %s seconds used",
+                    self.sessionid,
+                    self.workingstep["step"],
+                    self.workingstep["timeout"],
                 )
             else:
                 try:
                     self.workingstep["timeout"] = int(self.workingstep["timeout"])
                 except BaseException:
                     self.workingstep["timeout"] = 800
-                    logging.getLogger().warning(
-                        f'timeout integer error : default value {self.workingstep["timeout"]}s'
+                    logger.warning(
+                        "Deployment %s step %s has a timeout that is not a number, %s seconds used",
+                        self.sessionid,
+                        self.workingstep["step"],
+                        self.workingstep["timeout"],
                     )
             # working Step recup from process et session
             self.__protected(self.workingstep["timeout"])
@@ -2501,6 +2749,7 @@ class grafcet:
             self.workingstep["codereturn"] = code_return
             # Apply __Reultinfo__ to treat the results of the order
             self.__resultinfo__(self.workingstep, output_lines)
+            self.steplog()
 
             if code_return == 0:
                 self.__Go_to_by_jump_succes_and_error__(code_return)
@@ -2510,12 +2759,12 @@ class grafcet:
                 else:
                     self.__Go_to_by_jump_succes_and_error__(code_return)
 
-            self.steplog()
-
         except Exception as e:
-            self.steplog()
-            logging.getLogger().error(str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in actionprocessscript at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2555,7 +2804,12 @@ class grafcet:
             # todo si action deja faite return
             if "timeout" not in self.workingstep:
                 self.workingstep["timeout"] = 15
-                logging.getLogger().warn("timeout missing : default value 15s")
+                logger.debug(
+                    "Deployment %s step %s has no timeout, %s seconds used",
+                    self.sessionid,
+                    self.workingstep["step"],
+                    self.workingstep["timeout"],
+                )
             self.__protected(self.workingstep["timeout"])
             re = shellcommandtimeout(
                 self.workingstep["command"], self.workingstep["timeout"]
@@ -2574,8 +2828,11 @@ class grafcet:
             self.__Etape_Next_in__()
             return
         except Exception as e:
-            logging.getLogger().error(str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s hit an unexpected error in action_command_natif_shell at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             if re["codereturn"] != 0 and "error" in self.workingstep:
                 self.__search_Next_step_int__(self.workingstep["succes"])
                 self.__execstep__()
@@ -2746,7 +3003,12 @@ class grafcet:
 
             if "timeout" not in self.workingstep:
                 self.workingstep["timeout"] = 900
-                logging.getLogger().warning("timeout missing : default value 900s")
+                logger.debug(
+                    "Deployment %s step %s has no timeout, %s seconds used",
+                    self.sessionid,
+                    self.workingstep["step"],
+                    self.workingstep["timeout"],
+                )
             else:
                 self.workingstep["timeout"] = float(self.workingstep["timeout"])
 
@@ -2827,6 +3089,7 @@ class grafcet:
             self.workingstep["codereturn"] = code_return
             # Apply __Reultinfo__ to treat the results of the order
             self.__resultinfo__(self.workingstep, output_lines)
+            self.steplog(command)
 
             if code_return == 0:
                 self.__Go_to_by_jump_succes_and_error__(code_return)
@@ -2836,11 +3099,12 @@ class grafcet:
                 else:
                     self.__Go_to_by_jump_succes_and_error__(code_return)
 
-            self.steplog()
         except Exception as e:
-            self.steplog()
-            logging.getLogger().error(str(e))
-            logging.getLogger().error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in actionprocessscriptfile at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -2899,7 +3163,6 @@ class grafcet:
                 self.workingstep["actioninventory"] = "noforced"
 
         if "actioninventory" not in self.workingstep:
-            logger.warning("inventory option is forced check option inventory")
             self.workingstep["actioninventory"] = "forced"
         inventoryfile = ""
         clear = True
@@ -2931,8 +3194,10 @@ class grafcet:
                 self.objectxmpp.handleinventory(
                     forced=self.workingstep["actioninventory"], sessionid=self.sessionid
                 )
-            except Exception as e:
-                print(e)
+            except Exception:
+                logger.exception(
+                    "Failed to start the inventory after deployment %s", self.sessionid
+                )
             # Waiting active generated new inventory
             doinventory = False
             timeinventory = 0
@@ -2947,7 +3212,6 @@ class grafcet:
                     f"Sending new inventory from {self.objectxmpp.boundjid.bare} : (generated in {timeinventory} s)",
                     module="Deployment | Execution | Inventory",
                 )
-        self.steplog()
 
     def actionerrorcompletedend(self):
         """
@@ -2970,7 +3234,6 @@ class grafcet:
         if self.__terminateifcompleted__(self.workingstep):
             return
         self.terminate(-1, clear, "end error")
-        self.steplog()
 
     def actionconfirm(self):
         """
@@ -3016,12 +3279,8 @@ class grafcet:
             self.workingstep["boutontype"] = ["yes", "no"]
 
         if sys.platform.startswith("linux"):
-            logging.debug("machine linux")
             try:
                 os.environ["DISPLAY"]
-                logging.debug(f'There is an X server  {os.environ["DISPLAY"]}')
-                logging.debug("############################################")
-                logging.debug("linux avec serveur X")
                 linux_executable_dlg_confirm = "dlg_comfirm_pulse"
                 command = (
                     linux_executable_dlg_confirm
@@ -3034,11 +3293,12 @@ class grafcet:
                     + " -B "
                     + ",".join(self.workingstep["boutontype"])
                 )
-                logging.debug(
-                    f"################LINUX  command ############################ {command}"
-                )
             except KeyError:
-                logging.debug("There is not X server")
+                logger.debug(
+                    "Deployment %s step %s cannot show its confirmation, no X server: message sent with wall",
+                    self.sessionid,
+                    self.workingstep["step"],
+                )
                 os.system(
                     'echo "'
                     + self.workingstep["title"]
@@ -3051,7 +3311,6 @@ class grafcet:
                 return
 
         elif sys.platform.startswith("win"):
-            logging.debug("command on windows")
             win_executable_dlg_confirm = "dlg_comfirm_pulse"
             command = (
                 win_executable_dlg_confirm
@@ -3065,7 +3324,6 @@ class grafcet:
                 + ",".join(self.workingstep["boutontype"])
             )
         elif sys.platform.startswith("darwin"):
-            logging.debug("command on darwin")
             Macos_executable_dlg_confirm = "dlg_comfirm_pulse"
             command = (
                 Macos_executable_dlg_confirm
@@ -3082,10 +3340,14 @@ class grafcet:
 
         # appelle boite de dialog
 
+        logger.debug(
+            "Deployment %s step %s shows a confirmation",
+            self.sessionid,
+            self.workingstep["step"],
+        )
         re = shellcommandtimeout(command, 60).run()
         self.steplog()
         result = [x.strip("\n") for x in re["result"] if x != ""]
-        logging.getLogger().debug("result action actionconfirm:")
         self.__affiche_message(
             f'[{self.data["name"]}]-[{self.workingstep["step"]}]: Dialog : Response {result[-1]}',
             module="Deployment | Error | Execution",
@@ -3113,9 +3375,11 @@ class grafcet:
             # todo si action deja faite return
             if "waiting" not in self.workingstep:
                 self.workingstep["waiting"] = "10"
-                logging.getLogger().warning("waiting missing : default value 180s")
-            logging.getLogger().warn(
-                f'timeout  waiting : {self.workingstep["waiting"]}'
+            logger.debug(
+                "Deployment %s step %s waits %s seconds",
+                self.sessionid,
+                self.workingstep["step"],
+                self.workingstep["waiting"],
             )
             self.__affiche_message(
                 f'[{self.data["name"]}]-[{self.workingstep["step"]}]: Waiting {self.workingstep["waiting"]} s before resuming deployment',
@@ -3129,7 +3393,11 @@ class grafcet:
             self.steplog()
             self.__Etape_Next_in__()
         except Exception:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in actionwaitandgoto at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -3168,7 +3436,10 @@ class grafcet:
             # rewrite session
             objsession = self.objectxmpp.session.sessionfromsessiondata(self.sessionid)
             if objsession is None:
-                logger.warning(f"session {self.sessionid} missing before restart: recreated")
+                logger.warning(
+                    "Deployment session %s missing before the restart step, session created again",
+                    self.sessionid,
+                )
                 objsession = self.objectxmpp.session.createsessiondatainfo(
                     self.sessionid,
                     datasession=self.datasend,
@@ -3192,19 +3463,24 @@ class grafcet:
                     f'[{self.data["name"]}]-[{self.workingstep["step"]}]: Restart machine',
                     module="Deployment | Error | Execution",
                 )
-                logging.debug("actionrestartmachine  RESTART MACHINE")
+                logger.info(
+                    "Deployment of package %s restarts the machine at step %s, session %s",
+                    self.__package_label__(),
+                    self.workingstep["step"],
+                    self.sessionid,
+                )
                 if sys.platform.startswith("linux"):
-                    logging.debug("actionrestartmachine  shutdown machine linux")
                     os.system("shutdown -r now")
                 elif sys.platform.startswith("win"):
-                    logging.debug("actionrestartmachine  shutdown machine windows")
                     os.system("shutdown /r")
                 elif sys.platform.startswith("darwin"):
-                    logging.debug("actionrestartmachine  shutdown machine MacOS")
                     os.system("shutdown -r now")
-        except Exception as e:
-            logging.getLogger().error(str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+        except Exception:
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in actionrestart at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -3243,8 +3519,11 @@ class grafcet:
             self.steplog()
             self.__Etape_Next_in__()
         except Exception as e:
-            logging.getLogger().error(str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in actioncleaning at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -3361,8 +3640,11 @@ class grafcet:
             self.steplog()
             self.__Etape_Next_in__()
         except Exception as e:
-            logging.getLogger().error(str(e))
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_download at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(-1, False, f'Transfer error {self.workingstep["step"]}')
             self.objectxmpp.xmpplog(
                 f'[{self.data["name"]}]-[{self.workingstep["step"]}]: Transfer error',
@@ -3427,7 +3709,11 @@ class grafcet:
             self.steplog()
             self.__Etape_Next_in__()
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in action_kiosknotification at step %s",
+                self.sessionid,
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -3496,7 +3782,7 @@ class grafcet:
                         "-c",
                     ]
                 )
-                logging.debug("command in user session %s" % command)
+                self.__log_user_notification__()
             elif sys.platform.startswith("win"):
                 # self.objectxmpp.userconnected=None
                 # self.objectxmpp.statusconnected=None
@@ -3517,7 +3803,7 @@ class grafcet:
                         int(self.workingstep["sizemessage"]),
                     )
                 )
-                logging.debug("command on windows %s" % command)
+                self.__log_user_notification__()
             else:
                 msg.append(
                     """[%s]-[%s]: notification not implemented on %s"""
@@ -3533,8 +3819,12 @@ class grafcet:
             if command:
                 re = shellcommandtimeout(command, 600).run()
                 self.steplog()
-                result = [x.strip("\n") for x in re["result"] if x != ""]
-                logging.getLogger().debug("result action notification: %s" % re)
+                logger.debug(
+                    "Deployment %s step %s notification closed with code %s",
+                    self.sessionid,
+                    self.workingstep["step"],
+                    re["code"],
+                )
                 if re["code"] == 2:
                     msg.append(
                         """[%s]-[%s]:<span class="log_warn">The user notification message """
@@ -3565,7 +3855,12 @@ class grafcet:
             self.__action_completed__(self.workingstep)
             self.__Etape_Next_in__()
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in %s at step %s",
+                self.sessionid,
+                self.workingstep.get("action"),
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -3627,7 +3922,7 @@ class grafcet:
                         "-c",
                     ]
                 )
-                logging.debug("command in user session %s" % command)
+                self.__log_user_notification__()
             elif sys.platform.startswith("win"):
                 command = (
                     """C:\\progra~1\\Medulla\\bin\\paexec.exe -accepteula -s -i %s """
@@ -3644,15 +3939,15 @@ class grafcet:
                         int(self.workingstep["sizemessage"]),
                     )
                 )
-                logging.debug("command on windows %s" % command)
+                self.__log_user_notification__()
             else:
                 msg.append(
                     """[%s]-[%s]: question not implemented on %s"""
                     % (self.data["name"], self.workingstep["step"], sys.platform)
                 )
 
-            self.steplog()
             if self.userconecter is None:
+                self.steplog()
                 msg.append(
                     """[%s]-[%s]: user session not active, the question is not delivered. [notif : %s]"""
                     % (self.data["name"], self.workingstep["step"], message)
@@ -3669,8 +3964,15 @@ class grafcet:
             if command:
                 re = shellcommandtimeout(command, 600).run()
                 self.steplog()
-                result = [x.strip("\n") for x in re["result"] if x != ""]
-                logging.getLogger().debug("result action notification: %s" % re)
+                logger.debug(
+                    "Deployment %s step %s question closed with code %s, %s",
+                    self.sessionid,
+                    self.workingstep["step"],
+                    re["code"],
+                    {0: "the user answered yes", 1: "the user answered no"}.get(
+                        re["code"], "the user did not answer"
+                    ),
+                )
                 if re["code"] not in (0, 1, 2):
                     msg.append(
                         """[%s]-[%s]:<span class="log_err">The question window ended with the unexpected """
@@ -3734,7 +4036,12 @@ class grafcet:
                 self.__Etape_Next_in__()
                 return True
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in %s at step %s",
+                self.sessionid,
+                self.workingstep.get("action"),
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,
@@ -3781,10 +4088,12 @@ class grafcet:
                 json.dump(datasession, f, indent=4)
             return True
         except Exception as e:
-            logging.getLogger().error(
-                "We encountered an issue while creating the session %s" % namesession
+            logger.error(
+                "Failed to save the state of deployment %s in %s: %s",
+                self.sessionid,
+                namesession,
+                e,
             )
-            logging.getLogger().error("The error is %s" % str(e))
             if os.path.isfile(namesession):
                 os.remove(namesession)
             return False
@@ -3853,7 +4162,7 @@ class grafcet:
                         "-c",
                     ]
                 )
-                logging.debug("command in user session %s" % command)
+                self.__log_user_notification__()
             elif sys.platform.startswith("win"):
                 command = (
                     """C:\\progra~1\\Medulla\\bin\\paexec.exe -accepteula -s -i %s """
@@ -3871,14 +4180,14 @@ class grafcet:
                     )
                 )
 
-                logging.debug("command on windows %s" % command)
+                self.__log_user_notification__()
             else:
                 msg.append(
                     """[%s]-[%s]: question not implemented on %s"""
                     % (self.data["name"], self.workingstep["step"], sys.platform)
                 )
-            self.steplog()
             if self.userconecter is None:
+                self.steplog()
                 msg.append(
                     """[%s]-[%s]: user session not active, the question is not delivered. [notif : %s]"""
                     % (self.data["name"], self.workingstep["step"], message)
@@ -3896,8 +4205,15 @@ class grafcet:
             if command:
                 re = shellcommandtimeout(command, 1000).run()
                 self.steplog()
-                result = [x.strip("\n") for x in re["result"] if x != ""]
-                logging.getLogger().debug("result action notification: %s" % re)
+                logger.debug(
+                    "Deployment %s step %s question closed with code %s, %s",
+                    self.sessionid,
+                    self.workingstep["step"],
+                    re["code"],
+                    {0: "the user answered yes", 1: "the user answered no"}.get(
+                        re["code"], "the user did not answer"
+                    ),
+                )
                 if re["code"] not in (0, 1, 2):
                     msg.append(
                         """[%s]-[%s]:<span class="log_err">The question window ended with the unexpected """
@@ -4014,7 +4330,12 @@ class grafcet:
                 self.__Etape_Next_in__()
                 return True
         except Exception as e:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception(
+                "Deployment %s stopped by an unexpected error in %s at step %s",
+                self.sessionid,
+                self.workingstep.get("action"),
+                self.workingstep["step"],
+            )
             self.terminate(
                 -1,
                 False,

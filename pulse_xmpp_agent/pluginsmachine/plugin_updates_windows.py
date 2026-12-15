@@ -35,7 +35,7 @@ from lib.agentconffile import medullaPath
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.4", "NAME": "updates_windows", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.5", "NAME": "updates_windows", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 REPORT_FORMAT = 1
 # Dates of the report: UTC
@@ -379,7 +379,7 @@ def send_report(xmppobject, force, wait=False):
         if fingerprint is not None:
             utils.file_put_contents(fingerprint_path(), fingerprint)
     except Exception:
-        logger.error("Windows updates report failed\n%s" % traceback.format_exc())
+        logger.exception("Windows updates report failed")
     finally:
         xmppobject.updates_windows_lock.release()
 
@@ -404,7 +404,7 @@ def clean_legacy(xmppobject, registry=None):
         for path in legacy_files(xmppobject):
             remove_legacy_file(path)
     except Exception:
-        logger.error("Legacy files not listed\n%s" % traceback.format_exc())
+        logger.exception("Legacy updates files could not be listed")
     remove_legacy_key(registry)
     forget_legacy_task(xmppobject)
 
@@ -413,9 +413,9 @@ def remove_legacy_file(path):
     try:
         if os.path.isfile(path):
             os.remove(path)
-            logger.info("Legacy file removed: %s" % path)
+            logger.debug("Legacy updates file %s removed", path)
     except OSError as error:
-        logger.warning("Legacy file %s not removed: %s" % (path, error))
+        logger.warning("Legacy updates file %s not removed: %s", path, error)
 
 
 def remove_legacy_key(registry=None):
@@ -423,11 +423,15 @@ def remove_legacy_key(registry=None):
         if registry is None:
             import winreg as registry
         registry.DeleteKey(registry.HKEY_LOCAL_MACHINE, LEGACY_REGISTRY_KEY)
-        logger.info("Legacy registry key removed: HKLM\\%s" % LEGACY_REGISTRY_KEY)
+        logger.debug("Legacy updates registry key HKLM\\%s removed", LEGACY_REGISTRY_KEY)
     except FileNotFoundError:
         pass
     except Exception as error:
-        logger.warning("Legacy registry key not removed: %s" % error)
+        logger.warning(
+            "Legacy updates registry key HKLM\\%s not removed: %s",
+            LEGACY_REGISTRY_KEY,
+            error,
+        )
 
 
 def forget_legacy_task(xmppobject):
@@ -441,9 +445,9 @@ def forget_legacy_task(xmppobject):
 
         if any(task["name"] == LEGACY_TASK for task in tasks):
             xmppobject.loop.call_soon_threadsafe(forget)
-            logger.info("Legacy scheduled task stopped: %s" % LEGACY_TASK)
+            logger.debug("Legacy scheduled task %s stopped", LEGACY_TASK)
     except Exception as error:
-        logger.warning("Legacy scheduled task not stopped: %s" % error)
+        logger.warning("Legacy scheduled task %s not stopped: %s", LEGACY_TASK, error)
 
 
 def build_report(force):
@@ -513,7 +517,7 @@ def reboot_pending(registry=None):
             return True
         return to_int(registry_value(registry, SETUP_KEY, "SetupProgress")) == SETUP_COMPLETE
     except Exception:
-        logger.warning("Pending restart unknown\n%s" % traceback.format_exc())
+        logger.warning("Windows pending restart state unreadable", exc_info=True)
         return None
 
 
@@ -529,9 +533,7 @@ def registry_value(registry, path, name):
     except FileNotFoundError:
         return None
     except Exception:
-        logger.warning(
-            "Registry value %s\\%s unreadable\n%s" % (path, name, traceback.format_exc())
-        )
+        logger.warning("Registry value %s\\%s unreadable", path, name, exc_info=True)
         return None
 
 
@@ -560,7 +562,7 @@ def paused_until(registry=None, now=None):
             return None
         return iso_utc(end)
     except Exception:
-        logger.warning("Windows Update pause unknown\n%s" % traceback.format_exc())
+        logger.warning("Windows Update pause state unreadable", exc_info=True)
         return None
 
 
@@ -605,7 +607,7 @@ def collect(script):
     try:
         return run_powershell(script)
     except Exception:
-        logger.error("PowerShell script failed\n%s" % traceback.format_exc())
+        logger.exception("PowerShell script of the Windows updates report failed")
         return None
 
 
@@ -624,9 +626,9 @@ def collect_graphics():
                     return graphics_from_dxdiag(handle.read())
             except (OSError, ElementTree.ParseError):
                 time.sleep(2)
-        logger.error("dxdiag gave no readable report")
+        logger.error("Windows updates report got no readable dxdiag export")
     except Exception:
-        logger.error("dxdiag failed\n%s" % traceback.format_exc())
+        logger.exception("Windows updates report could not run dxdiag")
     finally:
         if os.path.exists(path):
             os.remove(path)
@@ -663,13 +665,17 @@ def run_powershell(script, timeout=SCRIPT_TIMEOUT):
     output = (result.stdout or "").strip()
     if not output:
         logger.error(
-            "PowerShell script returned nothing: %s" % (result.stderr or "").strip()
+            "PowerShell script of the Windows updates report returned nothing, exit code %s",
+            result.returncode,
         )
         return None
     try:
         return json.loads(output)
     except ValueError:
-        logger.error("PowerShell script returned invalid JSON: %s" % output[:500])
+        logger.error(
+            "PowerShell script of the Windows updates report returned invalid JSON: %s",
+            output[:500],
+        )
         return None
 
 
@@ -745,7 +751,7 @@ def state_fingerprint(registry=None):
             office_version(registry_value(registry, OFFICE_UPDATES_KEY, "UpdatesReadyToApply")),
         )
     except Exception:
-        logger.warning("Updates fingerprint unknown\n%s" % traceback.format_exc())
+        logger.warning("Windows updates fingerprint unreadable", exc_info=True)
         return None
 
 

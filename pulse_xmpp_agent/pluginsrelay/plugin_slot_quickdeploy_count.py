@@ -11,18 +11,10 @@ import time
 from lib import utils
 
 logger = logging.getLogger()
-plugin = {"VERSION": "2.0", "NAME": "slot_quickdeploy_count", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "2.1", "NAME": "slot_quickdeploy_count", "TYPE": "relayserver"}  # fmt: skip
 
 
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("#################################################")
-    logger.debug(plugin)
-    logger.debug(json.dumps(data, indent=4))
-    logger.debug(
-        "concurent deploy %s"
-        % json.dumps(objectxmpp.concurrentquickdeployments, indent=4)
-    )
-    logger.debug("#################################################")
     strjidagent = str(objectxmpp.boundjid.bare)
     if "subaction" in data:
         if data["subaction"] == "restitution":
@@ -35,8 +27,10 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     try:
                         del objectxmpp.concurrentquickdeployments[sessionid]
                     except KeyError:
-                        logger.debug("Session %s missing" % sessionid)
-                    logger.debug("Deleting session id %s" % sessionid)
+                        logger.debug(
+                            "Quick deployment %s gives back a slot it did not hold",
+                            sessionid,
+                        )
                     objectxmpp.xmpplog(
                         "Deployment message acknowledged\nFreeing quick deployment resource "
                         "%s\nResource status: %s/%s"
@@ -55,7 +49,9 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         fromuser="",
                     )
                 except KeyError:
-                    logger.error("\n%s" % (traceback.format_exc()))
+                    logger.exception(
+                        "Failed to free the slot of quick deployment %s", sessionid
+                    )
                     pass
                 timeoutslot(objectxmpp)
             finally:
@@ -84,10 +80,6 @@ def replay(objectxmpp, sessionid):
     try:
         objectxmpp.mutexslotquickactioncount.acquire()
         nbdeploy = len(objectxmpp.concurrentquickdeployments)
-        logger.debug(
-            "Resource status: %s/%s"
-            % (nbdeploy, objectxmpp.config.nbconcurrentquickdeployments)
-        )
         # charge les fichiers terminant par QDeploy
         pathfile = utils._path_packagequickaction()
         filedeploy = [
@@ -118,6 +110,11 @@ def replay(objectxmpp, sessionid):
                         with open(pathnamefile, "r") as file:
                             msgstruct = file.read()
                     except BaseException:
+                        logger.exception(
+                            "Queued quick deployment %s lost: file %s unreadable",
+                            sessioniddata,
+                            pathnamefile,
+                        )
                         break
                     finally:
                         os.remove(pathnamefile)
@@ -147,13 +144,16 @@ def replay(objectxmpp, sessionid):
                     try:
                         objectxmpp.mutex.acquire(1)
                         # addition concurent quick deployement
-                        logger.debug("Creating quick deployment %s" % (sessioniddata))
                         objectxmpp.concurrentquickdeployments[sessioniddata] = int(
                             time.time()
                         )
                     finally:
                         objectxmpp.mutex.release()
-                    logger.debug("Sending deployment %s to machine" % (sessioniddata))
+                    logger.debug(
+                        "Queued quick deployment %s sent to machine %s",
+                        sessioniddata,
+                        idmachine,
+                    )
                     objectxmpp.send_message(
                         mto=idmachine, mbody=msgstruct, mtype="chat"
                     )
@@ -170,11 +170,13 @@ def timeoutslot(objectxmpp):
         if int(ts - objectxmpp.concurrentquickdeployments[slot]) > 60:
             # rend le slot si time est supérieur a 60
             supp.append(slot)
-            logger.debug("Session id %s exists since 60 seconds" % slot)
     # on libere les slots superieur a 60
 
     for delkey in supp:
-        logger.debug("Freeing resource %s" % delkey)
+        logger.warning(
+            "Quick deployment %s held its slot for more than 60 seconds, slot freed",
+            delkey,
+        )
         del objectxmpp.concurrentquickdeployments[delkey]
         objectxmpp.xmpplog(
             "Freeing quick deployment resource %s after timeout\n"

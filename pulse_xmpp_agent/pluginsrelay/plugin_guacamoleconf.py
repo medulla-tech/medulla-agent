@@ -13,7 +13,7 @@ class GuacamoleError(Exception):
     pass
 
 
-plugin = {"VERSION": "2.23", "NAME": "guacamoleconf", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "2.24", "NAME": "guacamoleconf", "TYPE": "relayserver"}  # fmt: skip
 logger = logging.getLogger()
 
 
@@ -100,7 +100,8 @@ def insertparameter(index, parameter, value):
     Returns:
     str: SQL query for insertion.
     """
-    logger.debug("New parameters in guacamole database: %s = %s" % (parameter, value))
+    # The value is never logged: it can be a password or a private key
+    logger.debug("Guacamole connection parameter %s set", parameter)
     return """INSERT
                  INTO guacamole_connection_parameter (connection_id,
                                                       parameter_name,
@@ -127,11 +128,8 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
     Returns:
     None
     """
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
-    logger.debug(json.dumps(data, indent=4))
-    logger.debug("###################################################")
+    # The data is never logged: it carries the connection passwords
+    logger.debug("Guacamole configuration requested, fields %s", sorted(data))
     resultaction = "result%s" % action
     result = {}
     result["action"] = resultaction
@@ -382,7 +380,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         # send message result conf guacamol.
         if result["base64"] is True:
             result["data"] = base64.b64encode(json.dumps(result["data"]))
-        logger.debug("Sending message %s" % result)
+        logger.debug("Sending Guacamole configuration result to %s", message["from"])
         objectxmpp.send_message(
             mto=message["from"], mbody=json.dumps(result), mtype="chat"
         )

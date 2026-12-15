@@ -140,7 +140,10 @@ def set_logging_level(func):
                 else:
                     import logging
 
-                    logging.warning("L'objet n'a pas l'attribut config")
+                    logging.warning(
+                        "Log level not adjusted for %s: its first argument has no config",
+                        func.__name__,
+                    )
             return func(*args, **kwargs)
         else:
             return func(
@@ -433,25 +436,27 @@ def dump_parameter(para=True, out=True, timeprocess=True):
                     args=dict(list(zip(arg_names, dec_fn_args))), kwargs=dec_fn_kwargs
                 )
                 result = ", ".join([f"{k!s}={v!r}" for k, v in list(params.items())])
-                log.info(f"\n@@@ call func : {func_name}({result}) file {filepath}")
-                log.info(f"\n@@@ call func : {func_name}({result}) file {filepath}")
+                log.debug("Function %s called with %s", func_name, result)
             else:
-                log.info(f"\n@@@ call func : {func_name}() file {filepath}")
+                log.debug("Function %s called", func_name)
             # Execute wrapped (decorated) function:
             outfunction = decorated_function(*dec_fn_args, **dec_fn_kwargs)
             timeruntime = time.time() - start
             if out:
                 if timeprocess:
-                    log.info(
-                        f"\n@@@ out func :{func_name}() in {timeruntime}s is -->{outfunction}"
+                    log.debug(
+                        "Function %s returned %r in %.3f s",
+                        func_name,
+                        outfunction,
+                        timeruntime,
                     )
                 else:
-                    log.info(f"\n@@@ out func :{func_name}() is -->{outfunction}")
+                    log.debug("Function %s returned %r", func_name, outfunction)
             else:
                 if timeprocess:
-                    log.info(f"\n@@@ out func :{func_name}() in {timeruntime}s")
+                    log.debug("Function %s ended in %.3f s", func_name, timeruntime)
                 else:
-                    log.info(f"\n@@@ out func :{func_name}()")
+                    log.debug("Function %s ended", func_name)
             return outfunction
 
         return wrapper
@@ -484,7 +489,10 @@ def cleanbacktodeploy(objectxmpp):
     for session in delsession:
         del objectxmpp.back_to_deploy[session]
     if delsession:
-        logging.log(DEBUGPULSE, f"Clear dependency : {delsession}")
+        logger.debug(
+            "Ended deployment sessions %s removed from pending dependencies",
+            delsession,
+        )
         save_back_to_deploy(objectxmpp.back_to_deploy)
 
 
@@ -576,9 +584,10 @@ def load_back_to_deploy():
 
 def listback_to_deploy(objectxmpp):
     if len(objectxmpp.back_to_deploy) != 0:
-        print("list session pris en compte back_to_deploy")
-        for u in objectxmpp.back_to_deploy:
-            print(u)
+        logger.debug(
+            "Deployment sessions waiting for dependencies: %s",
+            list(objectxmpp.back_to_deploy),
+        )
 
 
 def testagentconf(typeconf):
@@ -650,14 +659,19 @@ def createfingerprintnetwork():
     command = command_mapping.get(platform)
 
     if not command:
-        logger.error("Unsupported platform.")
+        logger.error(
+            "Cannot compute the network fingerprint: platform %s is not supported",
+            platform,
+        )
         return md5network
 
     obj = simplecommandstr(command)
 
     if obj["code"] != 0 or obj["result"] == "":
         logger.error(
-            f"An error occurred while determining the network. {command} failed."
+            "Cannot compute the network fingerprint: command %s failed with code %s",
+            command,
+            obj["code"],
         )
     else:
         md5network = hashlib.md5(obj["result"].encode("utf-8")).hexdigest()
@@ -868,8 +882,9 @@ def isWinUserAdmin():
         try:
             return ctypes.windll.shell32.IsUserAnAdmin()
         except BaseException:
-            logger.error("\n%s" % (traceback.format_exc()))
-            print("Admin check failed, assuming not an admin.")
+            logger.exception(
+                "Windows administrator check failed, assuming the user is not an administrator"
+            )
             return False
     elif os.name == "posix":
         # Check for root on Posix
@@ -924,13 +939,10 @@ def loadModule(filename):
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
         except Exception:
-            logging.getLogger().error("We hit a backtrace when loading Modules")
-            logging.getLogger().error(
-                "We got the backtrace\n%s" % (traceback.format_exc())
-            )
+            logging.getLogger().exception("Failed to load Python module %s", filename)
             return None
     except:
-        logging.getLogger().error(f"{traceback.format_exc()}")
+        logging.getLogger().exception("Failed to load Python module %s", filename)
     return module
 
 
@@ -962,7 +974,9 @@ def call_plugin_separate(name, *args, **kwargs):
                 nameplugin = os.path.join(args[0].modulepath, f"plugin_{args[1]}.py")
                 if not os.path.exists(nameplugin):
                     logging.getLogger().error(
-                        f"call_plugin_sequentially The file plugin {nameplugin} does not exist"
+                        "Plugin %s cannot be called: file %s is missing",
+                        args[1],
+                        nameplugin,
                     )
                     return
                 # add compteur appel plugins
@@ -977,18 +991,29 @@ def call_plugin_separate(name, *args, **kwargs):
                 pluginaction = loadModule(nameplugin)
                 if pluginaction is None or not hasattr(pluginaction, "action"):
                     logging.getLogger().error(
-                        f"call_plugin_separate Unable to load plugin action from {nameplugin}"
+                        "Plugin %s cannot be called: no action function loaded from %s",
+                        args[1],
+                        nameplugin,
                     )
                     return
+                logger.debug(
+                    "Plugin %s (version %s) called by %s",
+                    args[1],
+                    getattr(pluginaction, "plugin", {}).get("VERSION"),
+                    args[4]["from"] if len(args) > 4 else "the agent",
+                )
                 loop.call_soon_threadsafe(pluginaction.action, *args, **kwargs)
             else:
-                logging.getLogger().debug(f"The plugin {args[1]} is excluded")
+                logging.getLogger().debug(
+                    "Plugin %s not called: it is excluded by the configuration", args[1]
+                )
         else:
             logging.getLogger().debug(
-                f"The plugin {args[1]} is not allowed due to plugin_action parameter"
+                "Plugin %s not called: plugin_action is disabled in the configuration",
+                args[1],
             )
     except:
-        logging.getLogger().error(f"{traceback.format_exc()}")
+        logging.getLogger().exception("Call of plugin %s failed", name)
 
 
 def wait_until_msiexec_finishes():
@@ -1017,13 +1042,11 @@ def wait_until_msiexec_finishes():
         if (
             msiexec_count < 2
         ):  # Assuming less than 2 means no installation is in progress
-            logger.info(
-                "No MSI installation is currently running. Proceeding with the new installation."
-            )
             break
 
-        logger.info(
-            f"An MSI installation is already in progress ({msiexec_count} instances running). Waiting..."
+        logger.debug(
+            "Another MSI installation is running (%s msiexec processes), waiting 10 s",
+            msiexec_count,
         )
         time.sleep(10)  # Wait for 10 seconds before checking again
 
@@ -1079,11 +1102,11 @@ def call_mon_plugin(name, *args, **kwargs):
                 nameplugin = os.path.join(args[0].modulepath, f"plugin_{args[1]}.py")
                 if not os.path.exists(nameplugin):
                     logging.getLogger().error(
-                        f"call_plugin_sequentially The file plugin {nameplugin} does not exist"
+                        "Plugin %s cannot be called: file %s is missing",
+                        args[1],
+                        nameplugin,
                     )
                     return
-                logger.debug(f"Loading plugin {args[1]}")
-
                 loop = asyncio.new_event_loop()
                 count = 0
                 try:
@@ -1095,20 +1118,31 @@ def call_mon_plugin(name, *args, **kwargs):
                 pluginaction = loadModule(nameplugin)
                 if pluginaction is None or not hasattr(pluginaction, "action"):
                     logging.getLogger().error(
-                        f"call_mon_plugin Unable to load plugin action from {nameplugin}"
+                        "Plugin %s cannot be called: no action function loaded from %s",
+                        args[1],
+                        nameplugin,
                     )
                     return
+                logger.debug(
+                    "Plugin %s (version %s) called by %s",
+                    args[1],
+                    getattr(pluginaction, "plugin", {}).get("VERSION"),
+                    args[4]["from"] if len(args) > 4 else "the agent",
+                )
                 executor = ThreadPoolExecutor()
                 thread = FunctionThread(pluginaction.action, *args, **kwargs)
                 result = loop.run_in_executor(executor, thread.start)
             else:
-                logging.getLogger().debug(f"The plugin {args[1]} is excluded")
+                logging.getLogger().debug(
+                    "Plugin %s not called: it is excluded by the configuration", args[1]
+                )
         else:
             logging.getLogger().debug(
-                f"The plugin {args[1]} is not allowed due to plugin_action parameter"
+                "Plugin %s not called: plugin_action is disabled in the configuration",
+                args[1],
             )
     except:
-        logging.getLogger().error(f"{traceback.format_exc()}")
+        logging.getLogger().exception("Call of plugin %s failed", name)
 
 
 def call_plugin(name, *args, **kwargs):
@@ -1140,10 +1174,11 @@ def call_plugin(name, *args, **kwargs):
                 nameplugin = os.path.join(args[0].modulepath, f"plugin_{args[1]}.py")
                 if not os.path.exists(nameplugin):
                     logging.getLogger().error(
-                        f"call_plugin The file plugin {nameplugin} does not exist"
+                        "Plugin %s cannot be called: file %s is missing",
+                        args[1],
+                        nameplugin,
                     )
                     return
-                logger.debug(f"Loading plugin {args[1]}")
                 loop = asyncio.new_event_loop()
                 time.sleep(0.0002)  # 0,2 milliseconde permet au thread de monter
                 count = 0
@@ -1155,21 +1190,38 @@ def call_plugin(name, *args, **kwargs):
                 pluginaction = loadModule(nameplugin)
                 if pluginaction is None or not hasattr(pluginaction, "action"):
                     logging.getLogger().error(
-                        f"call_plugin Unable to load plugin action from {nameplugin}"
+                        "Plugin %s cannot be called: no action function loaded from %s",
+                        args[1],
+                        nameplugin,
                     )
                     return
-                result = loop.run_in_executor(
-                    None, pluginaction.action, *args, **kwargs
+                logger.debug(
+                    "Plugin %s (version %s) called by %s",
+                    args[1],
+                    getattr(pluginaction, "plugin", {}).get("VERSION"),
+                    args[4]["from"] if len(args) > 4 else "the agent",
                 )
+                def logged_action():
+                    # Nobody reads the result of the thread: a failure is written here or lost
+                    try:
+                        return pluginaction.action(*args, **kwargs)
+                    except Exception:
+                        logging.getLogger().exception("Plugin %s failed", args[1])
+                        raise
+
+                result = loop.run_in_executor(None, logged_action)
                 return result
             else:
-                logging.getLogger().debug(f"The plugin {args[1]} is excluded")
+                logging.getLogger().debug(
+                    "Plugin %s not called: it is excluded by the configuration", args[1]
+                )
         else:
             logging.getLogger().debug(
-                f"The plugin {args[1]} is not allowed due to plugin_action parameter"
+                "Plugin %s not called: plugin_action is disabled in the configuration",
+                args[1],
             )
     except:
-        logging.getLogger().error(f"{traceback.format_exc()}")
+        logging.getLogger().exception("Call of plugin %s failed", name)
 
 
 def call_plugin_sequentially(name, *args, **kwargs):
@@ -1199,7 +1251,9 @@ def call_plugin_sequentially(name, *args, **kwargs):
                 nameplugin = os.path.join(args[0].modulepath, f"plugin_{args[1]}.py")
                 if not os.path.exists(nameplugin):
                     logging.getLogger().error(
-                        f"call_plugin_sequentially The file plugin {nameplugin} does not exist"
+                        "Plugin %s cannot be called: file %s is missing",
+                        args[1],
+                        nameplugin,
                     )
                     return
                 # add compteur appel plugins
@@ -1213,18 +1267,29 @@ def call_plugin_sequentially(name, *args, **kwargs):
                 pluginaction = loadModule(nameplugin)
                 if pluginaction is None or not hasattr(pluginaction, "action"):
                     logging.getLogger().error(
-                        f"call_plugin_sequentially Unable to load plugin action from {nameplugin}"
+                        "Plugin %s cannot be called: no action function loaded from %s",
+                        args[1],
+                        nameplugin,
                     )
                     return
+                logger.debug(
+                    "Plugin %s (version %s) called by %s",
+                    args[1],
+                    getattr(pluginaction, "plugin", {}).get("VERSION"),
+                    args[4]["from"] if len(args) > 4 else "the agent",
+                )
                 return pluginaction.action(*args, **kwargs)
             else:
-                logging.getLogger().debug(f"The plugin {args[1]} is excluded")
+                logging.getLogger().debug(
+                    "Plugin %s not called: it is excluded by the configuration", args[1]
+                )
         else:
             logging.getLogger().debug(
-                f"The plugin {args[1]} is not allowed due to plugin_action parameter"
+                "Plugin %s not called: plugin_action is disabled in the configuration",
+                args[1],
             )
     except:
-        logging.getLogger().error(f"{traceback.format_exc()}")
+        logging.getLogger().exception("Call of plugin %s failed", name)
 
 
 def getshortenedmacaddress():
@@ -1516,7 +1581,7 @@ def windowspath(namescript):
 
 def powerschellscriptps1(namescript):
     namescript = windowspath(namescript)
-    print(f"powershell -ExecutionPolicy Bypass -File  {namescript}")
+    logger.debug("Running PowerShell script %s", namescript)
     return simplecommandstr(
         encode_strconsole(f"powershell -ExecutionPolicy Bypass -File {namescript}")
     )
@@ -1806,7 +1871,7 @@ def listservice():
     (WMI is obsolete on Windows 11, replaced with modern WMI via PowerShell).
     """
     if not sys.platform.startswith("win"):
-        logger.warning("listservice() is Windows-only")
+        logger.warning("Windows services cannot be listed on platform %s", sys.platform)
         return []
 
     try:
@@ -1827,15 +1892,12 @@ def listservice():
             services = json.loads(result.stdout)
             if not isinstance(services, list):
                 services = [services]
-            for service in services:
-                print(f"{service.get('Caption', 'N/A')}")
-                print(f"{service.get('DisplayName', 'N/A')}")
             return services
         else:
-            logger.warning("Failed to list services: %s", result.stderr)
+            logger.warning("Failed to list the Windows services: %s", result.stderr)
             return []
     except Exception as e:
-        logger.error("listservice error: %s", str(e))
+        logger.error("Failed to list the Windows services: %s", e)
         return []
 
 
@@ -1996,12 +2058,13 @@ def pluginprocess(func):
             )
             if result["base64"] is True:
                 result["data"] = base64.b64encode(json.dumps(result["data"]))
-            print("Send message \n%s" % result)
             objetxmpp.send_message(
                 mto=message["from"], mbody=json.dumps(result), mtype="chat"
             )
         except BaseException:
-            print("Send error message\n%s" % dataerreur)
+            logger.exception(
+                "Plugin %s failed, error message sent to %s", action, message["from"]
+            )
             objetxmpp.send_message(
                 mto=message["from"], mbody=json.dumps(dataerreur), mtype="chat"
             )
@@ -2067,36 +2130,19 @@ def pulgindeploy1(func):
             if "end" not in result["data"]:
                 result["data"]["end"] = False
 
-            print("----------------------------------------------------------------")
-            print(f"sent message to {message['from']} ")
-            if "Devent" in data:
-                print(f"Devent : {data['Devent']}")
-            if "Dtypequery" in data:
-                print(f"Dtypequery : {data['Dtypequery']}")
-            if "Deventindex" in data:
-                print(f"Deventindex : {data['Deventindex']}")
-
             if not result["data"]["end"]:
-                print("Envoi Message")
-                print("result", result)
                 if result["base64"] is True:
                     result["data"] = base64.b64encode(json.dumps(result["data"]))
                 objetxmpp.send_message(
                     mto=message["from"], mbody=json.dumps(result), mtype="chat"
                 )
-            else:
-                print("envoi pas de message")
         except BaseException:
+            logger.exception("Plugin %s failed for session %s", action, sessionid)
             if not result["data"]["end"]:
-                print("Send error message")
-                print("result", dataerreur)
                 objetxmpp.send_message(
                     mto=message["from"], mbody=json.dumps(dataerreur), mtype="chat"
                 )
-            else:
-                print("Envoi pas de Message erreur")
             return
-        print("---------------------------------------------------------------")
         return response
 
     return wrapper
@@ -2118,7 +2164,9 @@ def getIpXmppInterface(xmpp_client):
             local_ip = sock.getsockname()[0]
             return local_ip
     except Exception as e:
-        logging.getLogger().error(f"Impossible de récupérer IP depuis la socket : {e}")
+        logging.getLogger().error(
+            "Failed to read the local IP address of the XMPP connection: %s", e
+        )
     return None
 
 
@@ -2251,7 +2299,6 @@ def merge_dicts(*dict_args):
 
 def portline(result):
     column = [x.strip() for x in result.split(" ") if x != ""]
-    print(column)
     return column[-2:-1][0].split(":")[1]
 
 
@@ -2379,7 +2426,7 @@ def ipfromdns(name_domaine_or_ip):
             return socket.gethostbyname(name_domaine_or_ip)
         except socket.gaierror:
             logger.error(
-                f"The hostname {name_domaine_or_ip} is invalid or temporarily unresolved"
+                "Host name %s cannot be resolved", name_domaine_or_ip
             )
             return ""
         except Exception:
@@ -2410,7 +2457,7 @@ def check_exist_ip_port(name_domaine_or_ip, port):
         return True
     except socket.gaierror:
         logger.error(
-            f"The hostname {name_domaine_or_ip} is invalid or temporarily unresolved"
+            "Address %s port %s cannot be resolved", name_domaine_or_ip, port
         )
         return False
     except Exception:
@@ -2457,7 +2504,7 @@ def shutdown_command():
         cmd = "shutdown /p"
     elif sys.platform.startswith("darwin"):
         cmd = "shutdown -h now"
-    logging.debug(cmd)
+    logging.debug("Shutting down the computer with %s", cmd)
     os.system(cmd)
 
 
@@ -2477,7 +2524,10 @@ def vnc_set_permission(askpermission=1):
             cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryAcceptOnTimeout /t REG_DWORD /d 1 && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryTimeout /t REG_DWORD /d 1 && net stop tvnserver && net start tvnserver'
         else:
             cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryAcceptOnTimeout /t REG_DWORD /d 0 && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryTimeout /t REG_DWORD /d 20 && net stop tvnserver && net start tvnserver'
-        logging.debug(cmd)
+        logging.debug(
+            "Setting the TightVNC connection prompt to %s and restarting tvnserver",
+            askpermission,
+        )
         os.system(cmd)
 
 
@@ -2524,13 +2574,11 @@ def isBase64(s):
         decoded.decode("utf-8")
         return True
     except base64.binascii.Error as e:
-        logger.warning(f"Erreur de décodage base64 : {e}")
         return False
     except UnicodeDecodeError as e:
-        logger.warning(f"base64 mais le décodage UTF-8 erreur : {e}")
         return False
     except Exception as e:
-        logger.error(f"Erreur inattendue : {e}")
+        logger.error("Unexpected error while testing a base64 string: %s", e)
         return False
 
 
@@ -2611,9 +2659,9 @@ def loadjsonfile(filename):
                 dd = info.read()
             return json.loads(decode_strconsole(dd))
         except Exception as e:
-            logger.error(f"filename {filename} error decodage [{e!s}]")
+            logger.error("Failed to read JSON file %s: %s", filename, e)
     else:
-        logger.error(f"The file {filename} does not exist")
+        logger.error("JSON file %s is missing", filename)
     return None
 
 
@@ -2700,7 +2748,9 @@ def getHomedrive(username="pulseuser"):
             resultquery = simplecommand(encode_strconsole(regquery))
 
         except Exception as e:
-            logger.error("An error occured whil trying to %s" % (str(e)))
+            logger.error(
+                "Failed to read the home folder of pulseuser from the registry: %s", e
+            )
 
         if resultquery["code"] == 0:
             homedrive = resultquery["result"][-3].split("    ")[-1].replace("\r\n", "")
@@ -2766,7 +2816,7 @@ def connection_established(Port):
         obj = simplecommandstr(f"netstat -an |grep {Port} | grep ESTABLISHED")
     if "ESTABLISHED" in obj["result"]:
         return True
-    logger.warning("connection xmpp low")
+    logger.warning("No established TCP connection found on XMPP port %s", Port)
     return False
 
 
@@ -2941,27 +2991,23 @@ def kill_process(pid):
     if system == "Windows":
         try:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], check=True)
-            logger.debug(f"Le processus avec le PID {pid} a été tué sur Windows.")
+            logger.debug("Process killed, PID %s", pid)
             return True
         except subprocess.CalledProcessError as e:
-            logger.error(
-                f"Échec de la tentative de tuer le processus avec le PID {pid} sur Windows : {e}"
-            )
+            logger.error("Failed to kill the process: %s, PID %s", e, pid)
             return False
     elif system in ["Linux", "Darwin"]:
         try:
             subprocess.run(["kill", "-9", str(pid)], check=True)
-            logger.debug(
-                f"Le processus avec le PID {pid} a été tué sur un système Unix-like."
-            )
+            logger.debug("Process killed, PID %s", pid)
             return True
         except subprocess.CalledProcessError as e:
-            logger.error(
-                f"Échec de la tentative de tuer le processus avec le PID {pid} sur un système Unix-like : {e}"
-            )
+            logger.error("Failed to kill the process: %s, PID %s", e, pid)
             return False
     else:
-        logger.error(f"Système d'exploitation non supporté : {system}")
+        logger.error(
+            "Cannot kill the process: system %s is not supported, PID %s", system, pid
+        )
         return False
 
 
@@ -2996,11 +3042,11 @@ def kill_process_tree(pid, parentprocess=False):
     except psutil.NoSuchProcess:
         pass
     except psutil.AccessDenied:
-        logger.error(f"Permission refusée pour terminer le processus {pid}")
-    except psutil.TimeoutExpired:
         logger.error(
-            f"Délai d'attente expiré lors de la tentative de terminer le processus {pid}"
+            "Permission denied to terminate the process and its children, PID %s", pid
         )
+    except psutil.TimeoutExpired:
+        logger.error("Process did not terminate within the timeout, PID %s", pid)
 
 
 class AESCipher:
@@ -3450,7 +3496,9 @@ def make_tarfile(output_file_gz_bz2, source_dir, compresstype="gz"):
             tar.add(source_dir, arcname=os.path.basename(source_dir))
         return True
     except Exception as e:
-        logger.error(f"Error creating tar.{compresstype} archive : {e!s}")
+        logger.error(
+            "Failed to create archive %s from %s: %s", output_file_gz_bz2, source_dir, e
+        )
         return False
 
 
@@ -3467,7 +3515,7 @@ def extract_file(imput_file__gz_bz2, to_directory=".", compresstype="gz"):
             tar.extractall()
         return True
     except Exception as e:
-        logger.error(f"Error extracting tar.{e!s} : {compresstype}")
+        logger.error("Failed to extract archive %s: %s", imput_file__gz_bz2, e)
         return False
     finally:
         os.chdir(cwd)
@@ -3514,7 +3562,9 @@ def _path_packagequickaction():
         try:
             os.makedirs(pathqd)
         except OSError as e:
-            logger.error(f"Error creating folder for quick deployment packages : {e!s}")
+            logger.error(
+                "Failed to create quick deployment package folder %s: %s", pathqd, e
+            )
     return pathqd
 
 
@@ -3529,10 +3579,7 @@ def qdeploy_generate(folder, max_size_stanza_xmpp):
             data_dict = json.load(json_data)
         if len(data_dict["info"]["Dependency"]) > 0:
             logger.debug(
-                f"Package {pathxmpppackage} has dependencies. Quick deployment package not generated."
-            )
-            logger.debug(
-                f"Deleting quick deployment package if found {pathxmpppackage}"
+                "Package %s has dependencies, no quick deployment package", namepackage
             )
             try:
                 if "qpackages" in pathaqpackage:
@@ -3546,31 +3593,25 @@ def qdeploy_generate(folder, max_size_stanza_xmpp):
             and int(time.time() - os.stat(pathxmpppackage).st_mtime) < 600
         ):
             logger.debug(
-                f"No need to generate quick deployment package {pathxmpppackage}"
+                "Quick deployment package of %s is recent, kept as is", namepackage
             )
             simplecommand(f"touch -c {pathxmpppackage}")
             return 2
         else:
-            logger.debug(
-                f"Deleting quick deployment package if found {pathxmpppackage}"
-            )
             try:
                 if "qpackages" in pathaqpackage:
                     simplecommand(f"rm {pathaqpackage}.*")
             except Exception:
                 pass
-        logger.debug("Checking if quick deployment package needs to be generated")
 
         result = simplecommand(f"du -b {folder}")
         taillebytefolder = int(result["result"][0].split()[0])
         if taillebytefolder > max_size_stanza_xmpp:
             logger.debug(
-                "Package is too large for quick deployment.\n%s"
-                " greater than defined max_size_stanza_xmpp %s"
-                % (taillebytefolder, max_size_stanza_xmpp)
-            )
-            logger.debug(
-                f"Deleting quick deployment package if found {pathxmpppackage}"
+                "Package %s is too large for quick deployment (%s bytes, max_size_stanza_xmpp is %s)",
+                namepackage,
+                taillebytefolder,
+                max_size_stanza_xmpp,
             )
             try:
                 if "qpackages" in pathaqpackage:
@@ -3579,14 +3620,12 @@ def qdeploy_generate(folder, max_size_stanza_xmpp):
                 pass
             return 6
             # creation d'un targetos
-        logger.debug(f"Preparing quick deployment package for package {namepackage}")
         calculemd5 = md5folder(pathaqpackage)
 
         if os.path.exists(f"{pathaqpackage}.md5"):
             content = file_get_contents(f"{pathaqpackage}.md5")
             if content == calculemd5:
                 # pas de modifications du package
-                logger.debug("Quick deployment package found")
                 # creation only si if fille missing
                 create_msg_xmpp_quick_deploy(folder, create=False)
                 return 1
@@ -3594,8 +3633,7 @@ def qdeploy_generate(folder, max_size_stanza_xmpp):
         create_msg_xmpp_quick_deploy(folder, create=True)
         return 0
     except Exception:
-        logger.error(f"Error generating quick deployment package : {folder}")
-        logger.error(f"{traceback.format_exc()}")
+        logger.exception("Failed to generate the quick deployment package of %s", folder)
         try:
             if "qpackages" in pathaqpackage:
                 simplecommand(f"rm {pathaqpackage}.*")
@@ -3632,7 +3670,6 @@ def create_msg_xmpp_quick_deploy(folder, create=False):
     pathaqpackage = os.path.join(_path_packagequickaction(), namepackage)
     # create compress file folder
     if not os.path.exists(f"{pathaqpackage}.xmpp") or create:
-        logger.debug(f"Creating compressed archive {pathaqpackage}.gz")
         make_tarfile(f"{pathaqpackage}.gz", folder, compresstype="gz")
         with open(f"{pathaqpackage}.gz", "rb") as f:
             dataraw = base64.b64encode(f.read())
@@ -3646,16 +3683,16 @@ def create_msg_xmpp_quick_deploy(folder, create=False):
             dataraw,
         )
         try:
-            logger.debug(f"Writing new quick deployment pakage {pathaqpackage}.xmpp")
+            logger.debug("Writing quick deployment package %s.xmpp", pathaqpackage)
             with open(f"{pathaqpackage}.xmpp", "w") as f:
                 f.write(msgxmpptemplate)
             # The compressed file is useless
             if os.path.exists(f"{pathaqpackage}.gz"):
                 os.remove(f"{pathaqpackage}.gz")
         except Exception:
-            logger.error(f"{traceback.format_exc()}")
-    else:
-        logger.debug(f"Quick deployment package {pathaqpackage}.xmpp found")
+            logger.exception(
+                "Failed to write quick deployment package %s.xmpp", pathaqpackage
+            )
 
 
 def pulseuser_useraccount_mustexist(username="pulseuser"):
@@ -3785,11 +3822,14 @@ def pulseuser_profile_mustexist(username="pulseuser"):
             )
             resultdel = simplecommand(encode_strconsole(regdel))
             if resultdel["code"] == 0:
-                logging.getLogger().info("We correctly removed the backup profile")
+                logging.getLogger().debug(
+                    "Backup profile entry of %s removed from the registry", username
+                )
             else:
-                logging.getLogger().error("Error while deleting the backup profile")
-        else:
-            logging.getLogger().debug("There is not .bak entry, we have nothing to do")
+                logging.getLogger().error(
+                    "Failed to remove the backup profile entry of %s from the registry",
+                    username,
+                )
 
         userenvdll = ctypes.WinDLL("userenv.dll")
         # Define profile path that is needed
@@ -3980,11 +4020,13 @@ def delete_profile(username="pulseuser"):
             result = simplecommand(encode_strconsole(delete_folder_cmd))
 
             if result["code"] == 0:
-                logger.debug(f"Deleted profile folder: {path}")
+                logger.debug("Profile folder %s deleted", path)
             else:
-                logger.error(f"Error deleting folder: {path}")
+                logger.error(
+                    "Failed to delete profile folder %s (code %s)", path, result["code"]
+                )
         except Exception as e:
-            logger.error(f"Exception deleting {path}: {e}")
+            logger.error("Failed to delete profile folder %s: %s", path, e)
 
     # ------------------------------------------------------------
     # 5) Suppression via l'API Windows (registre + cache)
@@ -3995,11 +4037,15 @@ def delete_profile(username="pulseuser"):
             res = userenvdll.DeleteProfileA(LPCSTR(usersid), None, None)
 
             if res == 1:
-                logger.debug(f"{username} profile deleted via DeleteProfile API.")
+                logger.debug("Windows profile of %s deleted", username)
             else:
-                logger.error(f"DeleteProfile API failed for {username}: {res}")
+                logger.error(
+                    "Failed to delete the Windows profile of %s, DeleteProfile returned %s",
+                    username,
+                    res,
+                )
     except Exception as e:
-        logger.error(f"DeleteProfile API exception for {username}: {e}")
+        logger.error("Failed to delete the Windows profile of %s: %s", username, e)
 
     return True
 
@@ -4018,19 +4064,18 @@ def create_idrsa_on_client(username="pulseuser", key=""):
         id_rsa_path = os.path.join(os.path.expanduser(f"~{username}"), ".ssh", "id_rsa")
         if os.path.isfile(id_rsa_path):
             os.remove(id_rsa_path)
-    logger.info(f"Creating id_rsa file in {id_rsa_path}")
     if not os.path.isdir(os.path.dirname(id_rsa_path)):
         os.makedirs(os.path.dirname(id_rsa_path), 0o700)
     file_put_contents(id_rsa_path, key)
     if not os.path.isfile(id_rsa_path):
         msg = f"Error: file_put_contents failed to create {id_rsa_path}"
-        logger.error(msg)
+        logger.error("Failed to write SSH private key file %s", id_rsa_path)
         return False, msg
     result, logs = apply_perms_sshkey(id_rsa_path, True)
     if result is False:
         return False, logs
     msg = f"Key {id_rsa_path} successfully created"
-    logger.info(msg)
+    logger.debug("SSH private key file %s created", id_rsa_path)
     return True, msg
 
 
@@ -4098,8 +4143,7 @@ def apply_perms_sshkey(path, private=True):
     elif sys.platform.startswith("darwin"):
         list_perms_cmd = f"ls -e -l {path}"
     result = simplecommand(encode_strconsole(list_perms_cmd))
-    logger.debug(f"Permissions on file {path}:")
-    logger.debug(f"{''.join(result['result'])}")
+    logger.debug("Permissions set on %s:\n%s", path, "".join(result["result"]))
     msg = f"Success applying permissions to file {path}"
     return True, msg
 
@@ -4133,12 +4177,12 @@ def add_key_to_authorizedkeys_on_client(username="pulseuser", key=""):
 
     # Check if the key is already present
     if key.strip(" \t\n\r") in authorized_keys_content:
-        logger.debug(f"Key is already present in {authorized_keys_path}")
+        logger.debug("SSH key is already present in %s", authorized_keys_path)
         msg = f"Key already present in {authorized_keys_path}"
         return True, msg
 
     # Append the key to authorized_keys file
-    logger.debug(f"Adding key to {authorized_keys_path}")
+    logger.debug("Adding the SSH key to %s", authorized_keys_path)
     file_put_contents_w_a(authorized_keys_path, "\n" + key, "a")
 
     # Check if key is now present
@@ -4192,7 +4236,7 @@ def reversessh_keys_mustexist_on_relay(username="reversessh"):
     keycheck_cmd = f"ssh-keygen -y -f {id_rsa_key_path} > {public_key_path}"
     result = simplecommand(encode_strconsole(keycheck_cmd))
     if result["code"] != 0:
-        logger.debug(f"Creating id_rsa file in {id_rsa_key_path}")
+        logger.debug("Generating SSH key pair %s", id_rsa_key_path)
         if not os.path.isdir(os.path.dirname(id_rsa_key_path)):
             os.makedirs(os.path.dirname(id_rsa_key_path), 0o700)
         keygen_cmd = f'ssh-keygen -q -N "" -b 2048 -t rsa -f {id_rsa_key_path}'
@@ -4353,17 +4397,14 @@ class geolocalisation_agent:
             if self.localisation is None or not is_valid_ipv4(self.localisation["ip"]):
                 return None
             if not self.determination:
-                logger.warning("Determination use file")
+                logger.debug("Public IP address taken from the saved geolocation file")
             self.ip_public = self.localisation["ip"]
             return self.localisation["ip"]
         else:
-            if not self.determination:
-                logger.warning("Using the old way of determination for the ip_public")
             if self.localisation is not None:
                 return self.localisation["ip"]
             if self.geoinfoexist():
                 localisationData = self.getdatafilegeolocalisation()
-                logger.warning(f"{localisationData}")
                 if self.localisation is not None:
                     return self.localisation["ip"]
         return self.ip_public
@@ -4384,16 +4425,20 @@ class geolocalisation_agent:
             r = requests.get(url, timeout=timeout)
             if r.status_code > 299:
                 logger.warning(
-                    "url localisation %s code error is %s" % (url, r.status_code)
+                    "Geolocation server %s answered with HTTP code %s",
+                    url,
+                    r.status_code,
                 )
                 return None
             result = r.json()
             return None if "longitude" not in result else result
         except Timeout:
-            logger.warning(f"Request to {url} timed out after {timeout} seconds")
+            logger.warning(
+                "Geolocation server %s did not answer within %s s", url, timeout
+            )
             return None
         except BaseException as e:
-            logger.error(f"Error making request to {url}: {e}")
+            logger.warning("Request to geolocation server %s failed: %s", url, e)
             return None
 
     @staticmethod
@@ -4417,15 +4462,16 @@ class geolocalisation_agent:
         for url in http_url_list_geo_server:
             serveur = url
             try:
-                logger.debug(f"The geolocalisation server used is:  {url}")
                 objip = geolocalisation_agent.call_simple_page(url)
                 if objip is not None:
                     break
             except BaseException:
                 pass
-        if objip is not None:
+        if objip is not None and logger.isEnabledFor(logging.DEBUG):
             logger.debug(
-                f"geolocalisation serveur {serveur}  {json.dumps(objip, indent=4)}"
+                "Geolocation answered by %s:\n%s",
+                serveur,
+                json.dumps(objip, indent=4, sort_keys=True),
             )
         return objip
 
@@ -4627,7 +4673,7 @@ def serialnumbermachine() -> str:
             file_put_contents(serial_cache_file, _normalize(value) + "\n")
         except Exception:
             logger.debug(
-                "Impossible d'ecrire le cache serialnumberserie.txt", exc_info=True
+                "Serial number cache %s not written", serial_cache_file, exc_info=True
             )
 
     def _read_serial_from_inventory_xml():
@@ -4761,13 +4807,11 @@ def serialnumbermachine() -> str:
                 serial_uuid_machine = result.stdout.replace("UUID", "").strip()
         else:
             logger.warning(
-                f"La fonction serialnumbermachine n'est pas implémentée pour votre OS : {sys.platform}"
+                "Serial number of the computer cannot be read on platform %s",
+                sys.platform,
             )
     except Exception:
-        logger.error(
-            "Une erreur est survenue lors de l'exécution de la fonction serialnumbermachine :\n%s",
-            traceback.format_exc(),
-        )
+        logger.exception("Failed to read the serial number of the computer")
 
     if _is_valid_serial(serial_uuid_machine):
         _save_cached_serial(serial_uuid_machine)
@@ -4787,7 +4831,7 @@ def base64strencode(data):
         if sys.version_info[0] == 3:
             result = result.decode()
     except Exception as e:
-        logger.error(f"error decode data in function base64strencode {e!s}")
+        logger.error("Failed to encode data to base64: %s", e)
     finally:
         return result
 
@@ -4804,8 +4848,7 @@ class base_message_queue_posix(Singleton):
     timeoutmessagequeue = 120
 
     def __init__(self):
-        logger.debug("*** INITIALISATION base_message_queue_posix")
-        logger.debug(f"*** charge {base_message_queue_posix.file_reponse_iq}")
+        pass
 
     def _is_exist(self, name_file):
         return any(
@@ -4814,11 +4857,9 @@ class base_message_queue_posix(Singleton):
 
     def _is_exist_file(self, name_file, prefixe=""):
         name_file = self._namefile(name_file, prefixe)
-        logger.debug("verify exist %s _______" % os.listdir("/dev/mqueue/"))
         list_file_name_file = [
             "/" + x for x in os.listdir("/dev/mqueue/") if x.startswith(prefixe)
         ]
-        logger.debug("verify exist  %s in %s" % (name_file, list_file_name_file))
         if name_file in list_file_name_file:
             return True
         return False
@@ -4855,19 +4896,18 @@ class base_message_queue_posix(Singleton):
 
     def open_file_message(self, name_file, prefixe=""):
         name_file = self._namefile(name_file, prefixe)
-        logger.debug("debug open_file_message : open message queue %s" % name_file)
         try:
             mp = posix_ipc.MessageQueue(name_file)
-            logger.debug("ERROR")
         except posix_ipc.ExistentialError:
             pass
         except OSError as e:
-            logger.error("ERROR CREATE QUEUE POSIX %s" % e)
-            logger.error("eg : admin (/etc/security/limits.conf and  /etc/sysctl.conf")
+            logger.error(
+                "Failed to open POSIX message queue %s, check /etc/security/limits.conf and /etc/sysctl.conf: %s",
+                name_file,
+                e,
+            )
         except Exception as e:
-            logger.error("exception %s" % e)
-            logger.error("\n%s" % (traceback.format_exc()))
-        logger.debug("open message queue %s" % name_file)
+            logger.exception("Failed to open POSIX message queue %s", name_file)
         return self
 
     def create_file_message(
@@ -4883,7 +4923,7 @@ class base_message_queue_posix(Singleton):
             mp = posix_ipc.MessageQueue(
                 name_file, posix_ipc.O_CREX, max_message_size=max_message_size
             )
-            logger.debug("creation/registred message queue %s" % name_file)
+            logger.debug("POSIX message queue %s created", name_file)
             base_message_queue_posix.file_reponse_iq.append(
                 {
                     "obj": mp,
@@ -4893,15 +4933,14 @@ class base_message_queue_posix(Singleton):
             )
         except posix_ipc.ExistentialError:
             mp = posix_ipc.MessageQueue(name_file)
-            logger.debug("creation/open message queue %s" % name_file)
         except OSError as e:
-            logger.error("ERROR CREATE QUEUE POSIX %s" % e)
-            logger.error("eg : admin (/etc/security/limits.conf and  /etc/sysctl.conf")
+            logger.error(
+                "Failed to create POSIX message queue %s, check /etc/security/limits.conf and /etc/sysctl.conf: %s",
+                name_file,
+                e,
+            )
         except Exception as e:
-            logger.error("exception %s" % e)
-            logger.error("\n%s" % (traceback.format_exc()))
-        logger.debug("open message queue %s" % name_file)
-        logger.debug("*** charge %s" % base_message_queue_posix.file_reponse_iq)
+            logger.exception("Failed to create POSIX message queue %s", name_file)
         return self
 
     def close_file_message(self, name_file, prefixe=""):
@@ -4912,7 +4951,7 @@ class base_message_queue_posix(Singleton):
                 try:
                     fmp["obj"].close()
                     posix_ipc.unlink_message_queue(name_file)
-                    logger.debug("close message queue %s" % name_file)
+                    logger.debug("POSIX message queue %s closed", name_file)
                 except:
                     pass
             else:
@@ -4920,8 +4959,6 @@ class base_message_queue_posix(Singleton):
         base_message_queue_posix.file_reponse_iq = listqueue
 
     def clean_file_all_message(self, prefixe=""):
-        logger.debug("clean_file_all_message base_message_queue_posix.file_reponse_iq")
-
         listqueue = []
         for fmp in base_message_queue_posix.file_reponse_iq:
             if fmp["time"] == -1:
@@ -4972,18 +5009,18 @@ class base_message_queue_posix(Singleton):
         dd = time.time()
         for fmp in base_message_queue_posix.file_reponse_iq:
             if fmp["name"] == name_file:
-                logger.debug("TROUVER %s" % name_file)
                 try:
-                    logger.debug("Start attente %s" % dd)
                     msg, priority = fmp["obj"].receive(timeout)
-                    logger.debug("stop attente %s" % dd - time.time())
                     if typeoutstr:
                         msg = bytes.decode(msg, "utf-8")
                     return msg, priority
                 except posix_ipc.BusyError:
-                    logger.error("BusyError timeout %s" % name_file)
+                    logger.error(
+                        "No message received on POSIX message queue %s within %s s",
+                        name_file,
+                        timeout,
+                    )
                     ee = dd - time.time()
-                    logger.debug("stop attente %s" % ee)
                     return None, None
 
 
@@ -5016,12 +5053,11 @@ class file_message_iq:
         self.dev_mod = dev_mod
         self.del_timeout_iq_old()
         if self.dev_mod:
-            logger.info(
-                "initialisation file_message_iq\n "
-                "debug_file_message_iq in %s" % self.base_message
+            logger.debug(
+                "IQ messages are stored in %s and kept %s seconds",
+                self.base_message,
+                self.persitance_file,
             )
-            logger.info("Message iq send est recv in base %s" % self.base_message)
-            logger.info("Persistance file is %s secondes" % self.persitance_file)
 
     def setscrutationtime(self, timescrutation=0.5):
         self.timescrutation = timescrutation
@@ -5037,13 +5073,13 @@ class file_message_iq:
         """renove key index indexkey"""
         if indexkey in self.iqdata:
             if self.dev_mod:
-                logger.info(
-                    "delete iq index [%s] %s" % (indexkey, self.iqdata[indexkey])
+                logger.debug(
+                    "Stored IQ %s removed: %s", indexkey, self.iqdata[indexkey]
                 )
             del self.iqdata[indexkey]
         else:
             if self.dev_mod:
-                logger.info("delete iq index [%s] not exits" % (indexkey))
+                logger.debug("Stored IQ %s not removed: unknown index", indexkey)
 
     def del_timeout_iq_old(self):
         """delete les items qui sont en timeout"""
@@ -5065,7 +5101,7 @@ class file_message_iq:
             if (nowtime - os.path.getmtime(x)) > self.persitance_file
         ]
         if self.dev_mod and delfile:
-            logger.info("list file deleted [%s] iq" % (delfile))
+            logger.debug("Expired IQ files removed: %s", delfile)
         for filefordelname in delfile:
             if os.path.exists(filefordelname):
                 os.remove(filefordelname)
@@ -5080,17 +5116,16 @@ class file_message_iq:
                     return indexitem, self.iqdata[indexitem]["result"]
             return None, None
         except Exception:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception("Failed to search stored IQ %s", id_iq)
             return None, None
 
     def set_iq_result(self, id_iq, data):
-        logger.debug("set_iq_result [%s] pour data %s" % (id_iq, data))
         iqindex, iq_data = self.search_iq(id_iq)
         if iqindex:
             self.iqdata[iqindex]["result"] = data
             if self.dev_mod:
-                logger.info(
-                    "update RECV result IQ %s" % (self.iqdata[iqindex]["id_iq"])
+                logger.debug(
+                    "Result received for stored IQ %s", self.iqdata[iqindex]["id_iq"]
                 )
                 # write iq dans file id_iq.result
                 # logger.debug("set iq [%s]" % (id_iq))
@@ -5115,7 +5150,7 @@ def send_data_tcp(datastrdata, hostaddress="127.0.0.1", port=8766):
         sock.sendall(datastrdata.encode("ascii"))
         data = sock.recv(2048)
     except Exception as e:
-        logger.error("[%s]" % (str(e)))
+        logger.error("Failed to send data to %s: %s", server_address, e)
         data = None
     finally:
         sock.close()
@@ -5155,34 +5190,26 @@ class kb_catalogue:
         """
         try:
             if strmsg is not None:
-                logger.warning("creation object attente get_iq_result")
                 self.dumps_msg_iq_in_file(id_iq, strmsg)
-            logger.warning("creation object attente get_iq_result")
 
-            if self.dev_mod:
-                logger.info("waitting (%s)s max result iq %s" % (timeout, id_iq))
             self.create_ref_iq(id_iq, timeout)
             time_end = time.time() + time_max_loop
             if delta_time is None:
                 delta_time = self.timescrutation
             while True:
                 if time.time() > time_end:
-                    logger.warning("quit sur timeout")
-                    if self.dev_mod:
-                        logger.info("iq [%s] in timeout" % (id_iq))
+                    logger.warning(
+                        "No result received for IQ %s within %s s",
+                        id_iq,
+                        time_max_loop,
+                    )
                     return None
                 # delete les items qui sont en timeout
                 self.del_timeout_iq_old()
                 time.sleep(delta_time)
-                logger.warning("start boucle analyse %s" % id_iq)
-                logger.warning("start boucle analyse reslytat %s" % self.iqdata)
 
                 iqindex, iq_data = self.search_iq(id_iq)
 
-                logger.warning("retout  search_iq %s %s" % (iqindex, iq_data))
-
-                if iqindex and iq_data:
-                    logger.warning("on a trouve ")
                 if iqindex:
                     if not iq_data:
                         continue
@@ -5190,13 +5217,13 @@ class kb_catalogue:
                         # renvoi iq trouver
 
                         if self.dev_mod:
-                            logger.info("result iq [%s] %s" % (id_iq, iq_data))
+                            logger.debug("Result of IQ %s: %s", id_iq, iq_data)
                         self.removekey(iqindex)
                         return iq_data
                 else:
                     return None
         except Exception:
-            logger.error("\n%s" % (traceback.format_exc()))
+            logger.exception("Failed to wait for the result of IQ %s", id_iq)
         return None
 
     def dumps_msg_iq_in_file(self, id_iq, msg):
@@ -5240,7 +5267,7 @@ def powerschellscript1ps1(namescript):
     try:
         obj = simplecommand("powershell -ExecutionPolicy Bypass -File %s" % namescript)
     except Exception:
-        logger.error("\n%s" % (traceback.format_exc()))
+        logger.exception("Failed to run PowerShell script %s", namescript)
     return obj
 
     def get_system_locale_linux():
@@ -5342,7 +5369,9 @@ def download_file_windows_update(url, connecttimeout=30, outdirname=None):
         )
         if not re.match(regex, url) is not None:
             # url non conforme
-            logging.getLogger().error("incorrect url [%s]" % (url))
+            logging.getLogger().error(
+                "Windows update file not downloaded: invalid URL %s", url
+            )
             return False
         if outdirname is None:
             base_file = os.path.join("/", "var", "lib", "pulse2", "base_file_update")
@@ -5351,7 +5380,8 @@ def download_file_windows_update(url, connecttimeout=30, outdirname=None):
         if os.path.dirname(base_file) != os.path.join("/", "var", "lib", "pulse2"):
             # name repertoire non conforme
             logging.getLogger().error(
-                "download_file_windows_update incorrect path [%s]" % (base_file)
+                "Windows update file not downloaded: folder %s is outside /var/lib/pulse2",
+                base_file,
             )
             return False
         try:
@@ -5363,17 +5393,19 @@ def download_file_windows_update(url, connecttimeout=30, outdirname=None):
         res = simplecommand("wget --connect-timeout=20 '%s'" % sys.argv[1])
         if res["code"] == 0:
             # correct download
-            logging.getLogger().debug("download %s in [%s]" % (url, base_file))
+            logging.getLogger().debug(
+                "Windows update file %s downloaded to %s", url, base_file
+            )
             return True
         else:
             # incorrect download
             logging.getLogger().error(
-                "download_file_windows_update incorrect download %s [%s]"
-                % (url, res["result"])
+                "Failed to download Windows update file %s: %s", url, res["result"]
             )
     else:
         logging.getLogger().error(
-            "download_file_windows_update function download_file_windows_update linux only"
+            "Windows update files can only be downloaded on Linux, not on %s",
+            sys.platform,
         )
     return False
 
@@ -5747,7 +5779,7 @@ class convert:
             dict2 = convert.yaml_string_to_dict(yaml_string2)
             return convert.compare_dicts(dict1, dict2)
         except ValueError as e:
-            print(f"Erreur: {e!s}")
+            logger.warning("YAML documents cannot be compared: %s", e)
             return False
 
     # JSON
@@ -5773,20 +5805,10 @@ class convert:
 
     @staticmethod
     def convert_json_to_dict(json_str):
-        logger.debug(
-            "AAAAAAAA convert_json_to_dict **json_str***** data %s" % type(json_str)
-        )
         if isinstance(json_str, (dict)):
             return json_str
 
-        logger.debug(
-            "AAAAAAAA convert_json_to_dict **************** data %s" % type(json_str)
-        )
         stringdata = convert.convert_bytes_datetime_to_string(json_str)
-        logger.debug(
-            "AAAAAAAA convert_json_to_dict ****stringdata***** data %s"
-            % type(stringdata)
-        )
         if isinstance(stringdata, (str)):
             try:
                 return json.loads(stringdata)
@@ -5794,7 +5816,7 @@ class convert:
                 raise
             except Exception as e:
                 # Code de gestion d'autres types d'exceptions
-                logger.error("convert_json_to_dict %s" % (e))
+                logger.error("Failed to convert a JSON string to a dictionary: %s", e)
                 raise
 
     @staticmethod
@@ -5829,7 +5851,7 @@ class convert:
             dict2 = convert.xml_to_dict(xml_file2)
             return convert.compare_dicts(dict1, dict2)
         except ValueError as e:
-            print(f"Erreur: {e!s}")
+            logger.warning("XML documents cannot be compared: %s", e)
             return False
 
     @staticmethod
@@ -6296,28 +6318,29 @@ class NetworkInfoxmpp:
         Raises:
             ValueError: Si ni le port ni la socket ne sont fournis.
         """
-        logger.debug(f"Initialisation de NetworkInfoxmpp avec port={port}, sock={sock}")
         if not port and not sock:
-            logger.error("Ni port ni socket fournis !")
+            logger.error("Neither port nor socket provided to read the network connection")
             raise ValueError("You must provide either a port or a socket")
 
         self.port = int(port) if port else None
         self.socket = sock
-        logger.debug(f"Port défini à {self.port}, socket définie à {self.socket}")
 
         # Priorité à la socket
         if self.socket:
-            logger.debug("Utilisation de la socket pour obtenir l'adresse IP.")
             self.ip_address = self._get_ipv4_from_socket()
             # Log des infos de la socket
             self.log_socket_info(self.socket)
         else:
-            logger.debug(f"Utilisation du port {self.port} pour obtenir l'adresse IP.")
             self.ip_address = self._get_established_ipv4_connection_on_port()
 
-        logger.debug(f"Adresse IP obtenue : {self.ip_address}")
         self.details = self._get_interface_details() if self.ip_address else None
-        logger.debug(f"Détails de l'interface : {self.details}")
+        logger.debug(
+            "Network ip %s, netmask %s, mac %s, gateway %s",
+            self.ip_address,
+            (self.details or {}).get("netmask"),
+            (self.details or {}).get("macaddress"),
+            (self.details or {}).get("gateway"),
+        )
 
     # ---------------------------------------------------
     # Récupération IP
@@ -6332,13 +6355,10 @@ class NetworkInfoxmpp:
         """
         try:
             local_addr = self.socket.getsockname()
-            logger.debug(f"Adresse locale de la socket : {local_addr}")
             if isinstance(local_addr, tuple):
                 return local_addr[0]
         except Exception as e:
-            logger.error(
-                f"Erreur lors de la récupération de l'IP depuis la socket : {e}"
-            )
+            logger.warning("Cannot read local network address from socket: %s", e)
             return None
         return None
 
@@ -6353,16 +6373,14 @@ class NetworkInfoxmpp:
             str | None: L'adresse IP locale si une connexion établie est trouvée, sinon None.
         """
         for conn in psutil.net_connections(kind="inet"):
-            logger.debug(f"Connexion inspectée : {conn}")
             if (
                 conn.family == socket.AF_INET
                 and conn.status == psutil.CONN_ESTABLISHED
                 and conn.raddr
                 and conn.raddr.port == self.port
             ):
-                logger.debug(f"Connexion établie trouvée : {conn.laddr.ip}")
                 return conn.laddr.ip
-        logger.debug("Aucune connexion établie trouvée sur le port spécifié.")
+        logger.debug("No established network connection found on port %s", self.port)
         return None
 
     # ---------------------------------------------------
@@ -6390,15 +6408,12 @@ class NetworkInfoxmpp:
                     details["ip_address"] = addr.address
                     details["netmask"] = addr.netmask
                     details["broadcast"] = addr.broadcast
-                    logger.debug(
-                        f"Interface trouvée : {interface_name}, détails : {details}"
-                    )
                     break
             if interface_name:
                 break
 
         if not interface_name:
-            logger.error("Aucune interface réseau correspondante trouvée.")
+            logger.warning("No network interface found for ip %s", self.ip_address)
             return None
 
         try:
@@ -6407,7 +6422,11 @@ class NetworkInfoxmpp:
             )
             details["network"] = str(network.network_address)
         except Exception as e:
-            logger.error(f"Erreur lors de la création du réseau IPv4 : {e}")
+            logger.warning(
+                "Cannot compute network address of ip %s: %s",
+                self.ip_address,
+                e,
+            )
 
         details["gateway"] = self._get_gateway()
         details["dhcp_server"] = None
@@ -6467,7 +6486,7 @@ class NetworkInfoxmpp:
                         gateway = line.split()[1]
                         return gateway
         except Exception as e:
-            logger.error(f"Erreur lors de la récupération de la passerelle : {e}")
+            logger.warning("Cannot read default network gateway: %s", e)
         return None
 
     # ---------------------------------------------------
@@ -6486,9 +6505,8 @@ class NetworkInfoxmpp:
         """
         for addr in psutil.net_if_addrs().get(interface, []):
             if addr.family == psutil.AF_LINK:
-                logger.debug(f"Adresse MAC trouvée pour {interface} : {addr.address}")
                 return addr.address
-        logger.error(f"Aucune adresse MAC trouvée pour l'interface {interface}.")
+        logger.warning("No MAC address found for network interface %s", interface)
         return None
 
     def reduction_mac(self, mac):
@@ -6505,7 +6523,6 @@ class NetworkInfoxmpp:
             str: L'adresse MAC réduite, sans séparateurs et en minuscules.
         """
         reduced = mac.lower().replace(":", "").replace("-", "").replace(" ", "")
-        logger.debug(f"Adresse MAC réduite : {reduced}")
         return reduced
 
     # ---------------------------------------------------
@@ -6528,7 +6545,6 @@ class NetworkInfoxmpp:
             sock: La socket à analyser (par exemple, une instance de `asyncio.TransportSocket`).
         """
         sock_info = str(sock)
-        logger.info(f"Informations de la socket : {sock_info}")
 
         # Parsing des informations. "laddr=('ip', port)" contient une virgule
         # interne au tuple : un simple split(", ") la casse et perd le port.
@@ -6547,44 +6563,18 @@ class NetworkInfoxmpp:
         laddr_ip, laddr_port = _split_addr(info_dict.get("laddr"))
         raddr_ip, raddr_port = _split_addr(info_dict.get("raddr"))
 
-        # Affichage des informations
-        logger.info("\n--- Détails de la connexion ---")
-        logger.info(f"Type de socket : {sock.__class__.__name__}")
-        logger.info(f"Descripteur de fichier (fd) : {info_dict.get('fd', 'N/A')}")
-        logger.info(
-            f"Famille d'adresses : {'IPv4' if info_dict.get('family') == '2' else 'Inconnu'}"
-        )
-        logger.info(
-            f"Type de socket : {'TCP (SOCK_STREAM)' if info_dict.get('type') == '1' else 'Inconnu'}"
-        )
-        logger.info(
-            f"Protocole : {'TCP' if info_dict.get('proto') == '6' else 'Inconnu'}"
-        )
-        logger.info(f"Adresse locale (IP:Port) : ({laddr_ip}:{laddr_port})")
-        logger.info(f"Adresse distante (IP:Port) : ({raddr_ip}:{raddr_port})")
-
         # Précision sur la connexion locale
-        if laddr_ip != "N/A" and raddr_ip != "N/A" and laddr_ip == raddr_ip:
-            logger.info("\n--- Analyse ---")
-            logger.info(
-                f"L'agent et le serveur sont sur la même machine (IP : {laddr_ip})."
-            )
-            logger.info(f"Port local utilisé : {laddr_port}")
-            logger.info(
-                f"Port distant (service) : {raddr_port} (port standard pour XMPP)."
-            )
-            logger.info(" boucle locale (loopback)")
-        elif laddr_ip != "N/A" and raddr_ip != "N/A":
-            logger.info("\n--- Analyse ---")
-            logger.info("L'agent et le serveur sont sur des machines différentes.")
-
-        # Autres informations intéressantes
-        logger.info("\n--- Informations supplémentaires ---")
-        logger.info(
-            f"Le port {raddr_port} est utilisé pour le protocole XMPP (Jabber)."
-        )
-        logger.info(
-            f"Le port local {laddr_port} est attribué dynamiquement par le système pour cette connexion."
+        logger.debug(
+            "Network connection from %s:%s to %s:%s%s",
+            laddr_ip,
+            laddr_port,
+            raddr_ip,
+            raddr_port,
+            (
+                " (loopback)"
+                if laddr_ip != "N/A" and raddr_ip != "N/A" and laddr_ip == raddr_ip
+                else ""
+            ),
         )
 
 
@@ -6603,9 +6593,6 @@ def clean_update_directories():
 
     # Vérifie si le fichier BOOL_CLEAN_UPDATE existe
     if os.path.exists(bool_clean_update_path):
-        logger.debug(
-            "Le fichier BOOL_CLEAN_UPDATE a été trouvé. Exécution des actions..."
-        )
 
         # Chemin du répertoire cible pour la recherche des répertoires "update"
         target_dir = r"C:\Program Files\Medulla\var\tmp\packages"
@@ -6615,32 +6602,22 @@ def clean_update_directories():
             for dir_name in dirs:
                 if dir_name.endswith("update"):
                     dir_path = os.path.join(root, dir_name)
-                    logger.debug(f"Suppression du répertoire : {dir_path}")
                     try:
                         shutil.rmtree(dir_path)
-                        logger.debug(
-                            f"Le répertoire {dir_path} a été supprimé avec succès."
-                        )
+                        logger.debug("Update package folder %s removed", dir_path)
                     except Exception as e:
                         logger.error(
-                            f"Erreur lors de la suppression du répertoire {dir_path}. Message : {e}"
+                            "Failed to remove update package folder %s: %s", dir_path, e
                         )
 
         # Suppression du fichier BOOL_CLEAN_UPDATE
         try:
             os.remove(bool_clean_update_path)
-            logger.debug("Le fichier BOOL_CLEAN_UPDATE a été supprimé avec succès.")
         except Exception as e:
-            logger.debug(
-                f"Erreur lors de la suppression du fichier BOOL_CLEAN_UPDATE. Message : {e}"
-            )
+            logger.warning("Failed to remove the file BOOL_CLEAN_UPDATE: %s", e)
 
         # Démonter les lecteurs logiques CD-ROM
         eject_cdrom_drives()
-    else:
-        logger.debug(
-            "Le fichier BOOL_CLEAN_UPDATE n'a pas été trouvé. Aucune action n'est requise."
-        )
 
 
 def eject_cdrom_drives():
@@ -6649,7 +6626,7 @@ def eject_cdrom_drives():
     (WMI is obsolete on Windows 11, replaced with Get-WmiObject via PowerShell subprocess).
     """
     if not sys.platform.startswith("win"):
-        logger.warning("eject_cdrom_drives() is Windows-only")
+        logger.warning("CD-ROM drives cannot be ejected on platform %s", sys.platform)
         return
 
     try:
@@ -6689,12 +6666,10 @@ def eject_cdrom_drives():
             timeout=30,
         )
         if result.returncode == 0:
-            logger.debug(
-                "CD-ROM drives ejection completed: %s", result.stdout.strip() or "done"
-            )
+            logger.debug("CD-ROM drives ejected")
         else:
             logger.warning(
-                "CD-ROM drives ejection issue: %s", result.stderr or result.stdout
+                "Failed to eject the CD-ROM drives: %s", result.stderr or result.stdout
             )
     except Exception as e:
-        logger.error("eject_cdrom_drives error: %s", str(e))
+        logger.error("Failed to eject the CD-ROM drives: %s", e)

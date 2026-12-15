@@ -7,6 +7,7 @@
 updates database handler
 """
 
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import json
@@ -51,6 +52,7 @@ class Singleton(object):
 
 
 UPGRADES_LOCK = threading.Lock()
+LINK_LOCK = threading.Lock()
 # The server's presence delay: a machine silent for less may still be in its step
 LOST_STEP_DELAY = timedelta(minutes=10)
 
@@ -134,6 +136,31 @@ class UpdatesDatabase(Singleton):
         if purged:
             logger.info("Updates: %d report(s) of unknown machines removed" % purged)
         return purged
+
+    def link_reports(self):
+        """Give the reports stored before the inventory of their machine the GLPI uuid
+        xmppmaster got since, and recompute these machines. Number of reports linked."""
+        if not LINK_LOCK.acquire(blocking=False):
+            return 0
+        linked = 0
+        try:
+            with self.store() as store:
+                unlinked = store.unlinked_reports()
+            for jid, glpi_uuid in unlinked:
+                try:
+                    with self.store() as store:
+                        if not store.link_report(jid, glpi_uuid):
+                            continue
+                        store.recompute_machine(jid, machine_entity(jid, glpi_uuid))
+                    linked += 1
+                    logger.info("Updates report of %s linked to %s" % (jid, glpi_uuid))
+                except Exception as error:
+                    logger.error("Updates report of %s not linked: %s" % (jid, error))
+        except Exception:
+            logger.error("Updates reports not linked\n%s" % traceback.format_exc())
+        finally:
+            LINK_LOCK.release()
+        return linked
 
     def run_upgrades(self, retry_failed=False):
         """Steps of the upgrades launched by the admin (scheduled with the automatic deployments).
@@ -608,11 +635,7 @@ class UpdatesStore(object):
             row,
         )
         if row["glpi_uuid"]:
-            # Same GLPI machine under another jid: renamed or reinstalled
-            self.execute(
-                "DELETE FROM machine_reports WHERE glpi_uuid = :glpi_uuid AND jid <> :jid",
-                {"glpi_uuid": row["glpi_uuid"], "jid": jid},
-            )
+            self.drop_other_reports(jid, row["glpi_uuid"])
         installed = installed_rows(jid, report)
         if installed is not None:
             self.execute(
@@ -640,8 +663,44 @@ class UpdatesStore(object):
             )
         return True
 
+    def drop_other_reports(self, jid, glpi_uuid):
+        """Same GLPI machine under another jid: renamed or reinstalled."""
+        self.execute(
+            "DELETE FROM machine_reports WHERE glpi_uuid = :glpi_uuid AND jid <> :jid",
+            {"glpi_uuid": glpi_uuid, "jid": jid},
+        )
+
     def machines(self):
         return self.execute("SELECT jid, glpi_uuid FROM machine_reports").fetchall()
+
+    def unlinked_reports(self):
+        """(jid, GLPI uuid in xmppmaster) of the reports that do not carry it.
+        A uuid xmppmaster gives to several reported machines is left to their reports."""
+        known = {}
+        # Last row of the jid, as XmppMasterDatabase.get_inventory_uuid_from_bare_jid
+        for jid, glpi_uuid in self.execute(
+            "SELECT SUBSTRING_INDEX(jid, '/', 1), uuid_inventorymachine"
+            " FROM xmppmaster.machines ORDER BY id"
+        ).fetchall():
+            known[jid] = glpi_uuid
+        reports = [(jid, glpi_uuid, known.get(jid)) for jid, glpi_uuid in self.machines()]
+        claims = Counter(wanted for _, _, wanted in reports if wanted)
+        return [
+            (jid, wanted)
+            for jid, glpi_uuid, wanted in reports
+            if wanted and glpi_uuid != wanted and claims[wanted] == 1
+        ]
+
+    def link_report(self, jid, glpi_uuid):
+        """False when the report is gone or carries this uuid already."""
+        linked = self.execute(
+            "UPDATE machine_reports SET glpi_uuid = :glpi_uuid"
+            " WHERE jid = :jid AND NOT (glpi_uuid <=> :glpi_uuid)",
+            {"glpi_uuid": glpi_uuid, "jid": jid},
+        ).rowcount
+        if linked:
+            self.drop_other_reports(jid, glpi_uuid)
+        return bool(linked)
 
     def purge_orphan_reports(self):
         """Child rows go with the report (ON DELETE CASCADE).

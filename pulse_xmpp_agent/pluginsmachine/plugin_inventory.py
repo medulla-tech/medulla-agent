@@ -34,17 +34,13 @@ if sys.platform.startswith("win"):
     import winreg
 from slixmpp import jid
 
-DEBUGPULSEPLUGIN = 25
 ERRORPULSEPLUGIN = 40
 WARNINGPULSEPLUGIN = 30
-plugin = {"VERSION": "5.6", "NAME": "inventory", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "5.7", "NAME": "inventory", "TYPE": "machine"}  # fmt: skip
 
 
 @utils.set_logging_level
 def action(xmppobject, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
     strjidagent = str(xmppobject.boundjid.bare)
     try:
         xmppobject.sub_inventory
@@ -64,7 +60,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         if xmppobject.config.via_xmpp == "False":
             if not hasattr(xmppobject.config, "urlinventory"):
                 logger.error(
-                    "urlinventory must be defined in inventory.ini if via_xmpp is False"
+                    "Inventory not run: urlinventory must be defined in inventory.ini when via_xmpp is False"
                 )
                 xmppobject.xmpplog(
                     "urlinventory must be defined in inventory.ini if via_xmpp is False",
@@ -94,21 +90,9 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
     # via --additional-content dans l'inventaire envoye a GLPI.
     namefilexml = collect_browser_extensions(xmppobject, namefilexml)
     try:
-        compteurcallplugin = getattr(xmppobject, "num_call%s" % action)
-        if compteurcallplugin == 0:
-            logger.debug("configure plugin %s" % action)
-    except BaseException:
-        pass
-    try:
         xmppobject.sub_inventory
     except BaseException:
         xmppobject.sub_inventory = xmppobject.agentmaster
-
-    agent = "fusioninventory"
-
-    if hasattr(xmppobject.config, "agent"):
-        if xmppobject.config.agent == "glpiagent":
-            agent = xmppobject.config.agent
 
     resultaction = "result%s" % action
     result = {}
@@ -131,7 +115,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                 return config_value
             except (TypeError, ValueError):
                 logger.warning(
-                    "Invalid %s=%s, fallback to %s",
+                    "Inventory setting %s has the invalid value %s, using %s",
                     config_name,
                     getattr(xmppobject.config, config_name, None),
                     default_value,
@@ -162,7 +146,9 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
     elif sys.platform.startswith("win") or sys.platform.startswith("darwin"):
         inventoryfile = os.path.join(pulseTempDir(), "inventory.txt")
     else:
-        logger.error("undefined OS")
+        logger.error(
+            "Inventory not run: unsupported operating system %s", sys.platform
+        )
         xmppobject.xmpplog(
             "undefined OS",
             type="deploy",
@@ -181,86 +167,34 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         os.rename(inventoryfile, "%s.back" % inventoryfile)
 
     if sys.platform.startswith("linux"):
-        if agent == "glpiagent":
-            agent_candidates = ["glpi-agent", "fusioninventory-agent"]
-        else:
-            agent_candidates = ["fusioninventory-agent", "glpi-agent"]
-
         # Resolve executable robustly for service environments where PATH can
-        # differ from interactive shells. If preferred binary is unavailable,
-        # fallback to the alternate inventory agent.
-        agent_cmd = None
-        agent_bin = None
-        for candidate_bin in agent_candidates:
-            candidate_cmd = shutil.which(candidate_bin)
-            if not candidate_cmd:
-                known_locations = [
-                    "/usr/bin/%s" % candidate_bin,
-                    "/usr/local/bin/%s" % candidate_bin,
-                    "/bin/%s" % candidate_bin,
-                    "/snap/bin/%s" % candidate_bin,
-                ]
-                for candidate_path in known_locations:
-                    if os.path.isfile(candidate_path) and os.access(candidate_path, os.X_OK):
-                        candidate_cmd = candidate_path
-                        break
-            if candidate_cmd:
-                agent_bin = candidate_bin
-                agent_cmd = candidate_cmd
-                break
+        # differ from interactive shells.
+        agent_bin = "glpi-agent"
+        agent_cmd = shutil.which(agent_bin)
+        if not agent_cmd:
+            for candidate_path in [
+                "/usr/bin/%s" % agent_bin,
+                "/usr/local/bin/%s" % agent_bin,
+                "/bin/%s" % agent_bin,
+                "/snap/bin/%s" % agent_bin,
+            ]:
+                if os.path.isfile(candidate_path) and os.access(candidate_path, os.X_OK):
+                    agent_cmd = candidate_path
+                    break
 
         if not agent_cmd:
             raise Exception(
-                "Inventory agent binary not found: candidates=%s (PATH=%s)"
-                % (agent_candidates, os.environ.get("PATH", ""))
+                "GLPI Agent binary %s not found (PATH=%s)"
+                % (agent_bin, os.environ.get("PATH", ""))
             )
 
-        if agent_bin != agent_candidates[0]:
-            logger.warning(
-                "Preferred inventory agent '%s' unavailable, fallback to '%s'",
-                agent_candidates[0],
-                agent_bin,
-            )
-
-        logger.debug(
-            "Inventory agent executable resolved: candidates=%s selected=%s resolved=%s PATH=%s",
-            agent_candidates,
-            agent_bin,
-            agent_cmd,
-            os.environ.get("PATH", ""),
-        )
+        logger.debug("Inventory agent %s found at %s", agent_bin, agent_cmd)
         try:
-            # Build ordered list of (bin, cmd) to try at execution time.
-            # agent_cmd is the primary resolved binary. If it fails with code 127
-            # (shell reports "not found" despite resolution, e.g. broken snap wrapper),
-            # fall back to the alternate candidate.
-            exec_candidates = [(agent_bin, agent_cmd)]
-            for fallback_bin in agent_candidates:
-                if fallback_bin == agent_bin:
-                    continue
-                fallback_cmd = shutil.which(fallback_bin)
-                if not fallback_cmd:
-                    for candidate_path in [
-                        "/usr/bin/%s" % fallback_bin,
-                        "/usr/local/bin/%s" % fallback_bin,
-                        "/bin/%s" % fallback_bin,
-                        "/snap/bin/%s" % fallback_bin,
-                    ]:
-                        if os.path.isfile(candidate_path) and os.access(candidate_path, os.X_OK):
-                            fallback_cmd = candidate_path
-                            break
-                if fallback_cmd:
-                    exec_candidates.append((fallback_bin, fallback_cmd))
-
-            active_bin, active_cmd = exec_candidates[0]
             for nbcmd in range(1, inventory_retry_count + 1):
-                logger.debug("process inventory %s timeout %s" % (nbcmd, timeoutfusion))
                 general_options = (
-                    "--config=none --tasks=inventory "
+                    "--full --config=none --tasks=inventory "
                     "--backend-collect-timeout=%s" % timeoutfusion
                 )
-                if agent_bin == "glpi-agent":
-                    general_options = "--full " + general_options
 
                 if hasattr(xmppobject.config, "inventorytag"):
                     if xmppobject.config.inventorytag:
@@ -272,20 +206,28 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                     location_option = '--server="%s"' % xmppobject.config.urlinventory
                 if namefilexml and os.path.exists(namefilexml):
                     cmd = '"%s" %s %s --additional-content=%s' % (
-                        active_cmd,
+                        agent_cmd,
                         general_options,
                         location_option,
                         namefilexml,
                     )
                 else:
                     cmd = '"%s" %s %s ' % (
-                        active_cmd,
+                        agent_cmd,
                         general_options,
                         location_option,
                     )
-                logger.debug("Command: %s" % cmd)
+                logger.debug(
+                    "Running inventory command %s, attempt %s", cmd.strip(), nbcmd
+                )
                 msg.append(cmd)
                 obj = utils.simplecommand(cmd)
+                if obj["code"] != 0:
+                    logger.warning(
+                        "Inventory command returned code %s: %s",
+                        obj["code"],
+                        obj["result"],
+                    )
                 msg.append("Result return code %s: %s" % (obj["code"], obj["result"]))
                 executed_commands.append(
                     {
@@ -297,21 +239,8 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                 )
                 if obj["code"] == 0:
                     break
-                # If binary is truly missing at runtime (code 127), switch to fallback immediately.
-                if obj["code"] == 127 and len(exec_candidates) > 1:
-                    _next = exec_candidates[1]
-                    logger.warning(
-                        "Inventory agent '%s' not found at runtime (code 127), switching to fallback '%s'",
-                        active_bin,
-                        _next[0],
-                    )
-                    active_bin, active_cmd = _next
-                    exec_candidates = exec_candidates[1:]
-                    timeoutfusion = inventory_collect_timeout
-                    continue
                 timeoutfusion = timeoutfusion + inventory_retry_step
             for mesg in msg:
-                logger.debug(mesg)
                 xmppobject.xmpplog(
                     mesg,
                     type="deploy",
@@ -356,10 +285,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                             date=None,
                         )
                 except Exception as e:
-                    logger.error(
-                        "An error occured while calling the plugin:  %s" % str(e)
-                    )
-                    logger.error("We got the backtrace\n%s" % (traceback.format_exc()))
                     xmppobject.xmpplog(
                         "Inventory error %s " % str(e),
                         type="deploy",
@@ -372,13 +297,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                     )
                     raise Exception(str(e))
             else:
-                logger.warning("The inventory file %s is missing or empty" % inventoryfile)
-                logger.warning(
-                    "If the Medulla agent just started, this error is normal"
-                )
-                logger.warning(
-                    "But if it starts for a while please check that %s is correctly installed and working" % agent_bin
-                )
                 raise Exception(
                     "Inventory file missing after command execution. "
                     "agent_bin=%s agent_cmd=%s inventoryfile=%s commands=%s"
@@ -392,15 +310,14 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             dataerreur["data"]["error_type"] = e.__class__.__name__
             dataerreur["data"]["error_detail"] = str(e)
             dataerreur["data"]["command_trace"] = executed_commands[-3:]
-            logger.error("An error occured while calling the plugin:  %s" % str(e))
-            logger.error("We got the backtrace\n%s" % (traceback.format_exc()))
-            logger.error("Send error message\n%s" % dataerreur)
+            logger.exception(
+                "Inventory failed, error sent to %s", xmppobject.sub_inventory
+            )
             xmppobject.send_message(
                 mto=xmppobject.sub_inventory, mbody=json.dumps(dataerreur), mtype="chat"
             )
             msg.append(dataerreur["data"]["msg"])
             for mesg in msg:
-                logger.debug(mesg)
                 xmppobject.xmpplog(
                     mesg,
                     type="deploy",
@@ -421,24 +338,17 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                 other_view_flag = winreg.KEY_WOW64_32KEY
             # Set the variables
 
-            if agent == "glpiagent":
-                agent_bin = "glpi-agent.bat"
-                agent_path = "GLPI-Agent"
-            else:
-                agent_bin = "fusioninventory-agent.bat"
-                agent_path = "FusionInventory-Agent"
-
-            program = os.path.join("c:\\", "progra~1", agent_path, agent_bin)
+            program = os.path.join("c:\\", "progra~1", "GLPI-Agent", "glpi-agent.bat")
             collector_is_ocs = (
                 hasattr(xmppobject.config, "collector")
                 and xmppobject.config.collector == "ocs"
             )
+            if not collector_is_ocs and not os.path.isfile(program):
+                raise Exception("GLPI Agent binary %s not found" % program)
             general_options = (
-                "--config=none --tasks=inventory --scan-profiles "
+                "--full --config=none --tasks=inventory --scan-profiles "
                 "--backend-collect-timeout=%s " % timeoutfusion
             )
-            if agent == "glpiagent":
-                general_options = "--full " + general_options
             if hasattr(xmppobject.config, "inventorytag"):
                 if xmppobject.config.inventorytag:
                     general_options = (
@@ -510,11 +420,13 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                         location_option,
                     )
                 msg.append(cmd)
-                logger.debug(cmd)
+                logger.debug(
+                    "Running inventory command %s, attempt %s", cmd.strip(), nbcmd
+                )
                 obj = utils.simplecommand(cmd)
                 if collector_is_ocs:
-                    # OCS only writes into a directory. GLPI Agent and
-                    # FusionInventory write directly to --local=inventoryfile.
+                    # OCS only writes into a directory. GLPI Agent writes
+                    # directly to --local=inventoryfile.
                     # Do not select auxiliary XML generated for --additional-content.
                     excluded_xml = {"browserext_inventory.xml", "additional_content.xml"}
                     candidates = [
@@ -601,14 +513,18 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                                         hive = "HKEY_USERS"
                                         path = sid + "\\" + path
                                     else:
-                                        logging.log(
-                                            DEBUGPULSEPLUGIN,
-                                            "HKEY_CURRENT_USER hive defined but current_user config parameter is not",
+                                        logger.warning(
+                                            "Registry inventory key %s uses HKEY_CURRENT_USER but current_user is not configured",
+                                            reg_key_num,
                                         )
 
-                                logging.log(DEBUGPULSEPLUGIN, "hive: %s" % hive)
-                                logging.log(DEBUGPULSEPLUGIN, "path: %s" % path)
-                                logging.log(DEBUGPULSEPLUGIN, "sub_key: %s" % sub_key)
+                                logger.debug(
+                                    "Reading registry inventory key %s, hive %s, path %s, value name %s",
+                                    reg_key_num,
+                                    hive,
+                                    path,
+                                    sub_key,
+                                )
                                 reg_constants = (
                                     registerwindows.constantregisterwindows()
                                 )
@@ -620,10 +536,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                                         winreg.KEY_READ | other_view_flag,
                                     )
                                     key_value = winreg.QueryValueEx(key, sub_key)
-                                    logging.log(
-                                        DEBUGPULSEPLUGIN,
-                                        "key_value: %s" % str(key_value[0]),
-                                    )
                                     result["data"]["reginventory"][reg_key_num][
                                         "value"
                                     ] = str(key_value[0])
@@ -631,33 +543,21 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                                     winreg.CloseKey(key)
                                 except Exception as e:
                                     logger.error(
-                                        "An error occured while calling the plugin:  %s"
-                                        % str(e)
-                                    )
-                                    logging.log(
-                                        ERRORPULSEPLUGIN,
-                                        "Error getting key: %s" % str(e),
+                                        "Registry inventory key %s, hive %s, path %s, value name %s could not be read: %s",
+                                        reg_key_num,
+                                        hive,
+                                        path,
+                                        sub_key,
+                                        e,
                                     )
                                     result["data"]["reginventory"][reg_key_num][
                                         "value"
                                     ] = ""
                                     pass
                             # generate the json and encode
-                            logging.log(
-                                DEBUGPULSEPLUGIN,
-                                "---------- Registry inventory Data ----------",
-                            )
-                            logging.log(
-                                DEBUGPULSEPLUGIN,
-                                json.dumps(
-                                    result["data"]["reginventory"],
-                                    indent=4,
-                                    separators=(",", ": "),
-                                ),
-                            )
-                            logging.log(
-                                DEBUGPULSEPLUGIN,
-                                "---------- End Registry inventory Data ----------",
+                            logger.debug(
+                                "Registry inventory collected with %d keys",
+                                nb_iter - 1,
                             )
                             result["data"]["reginventory"] = base64.b64encode(
                                 json.dumps(
@@ -702,12 +602,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                                 date=None,
                             )
                     except Exception as e:
-                        logger.error(
-                            "An error occured while calling the plugin:  %s" % str(e)
-                        )
-                        logger.error(
-                            "We got the backtrace\n%s" % (traceback.format_exc())
-                        )
                         xmppobject.xmpplog(
                             "Inventory error %s " % str(e),
                             type="deploy",
@@ -722,10 +616,7 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                 else:
                     raise Exception("Inventory file does not exist")
             else:
-                logger.info(
-                    "Inventory sent directly to inventory server %s"
-                    % xmppobject.config.urlinventory
-                )
+                logger.debug("Inventory sent directly to the inventory server")
         except Exception as e:
             dataerreur["data"]["msg"] = "Plugin inventory error %s : %s" % (
                 dataerreur["data"]["msg"],
@@ -733,15 +624,14 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             )
             dataerreur["data"]["error_type"] = e.__class__.__name__
             dataerreur["data"]["error_detail"] = str(e)
-            logger.error("An error occured while calling the plugin:  %s" % str(e))
-            logger.error("We got the backtrace\n%s" % (traceback.format_exc()))
-            logger.error("Send error message\n%s" % dataerreur)
+            logger.exception(
+                "Inventory failed, error sent to %s", xmppobject.sub_inventory
+            )
             xmppobject.send_message(
                 mto=xmppobject.sub_inventory, mbody=json.dumps(dataerreur), mtype="chat"
             )
             msg.append(dataerreur["data"]["msg"])
             for mesg in msg:
-                logger.debug(mesg)
                 xmppobject.xmpplog(
                     mesg,
                     type="deploy",
@@ -774,7 +664,9 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                     % (timeoutfusion, additional, tag_options, inventoryfile)
                 )
                 msg.append(cmd)
-                logger.debug(cmd)
+                logger.debug(
+                    "Running inventory command %s, attempt %s", cmd.strip(), nbcmd
+                )
                 obj = utils.simplecommand(cmd)
                 msg.append("Result return code %s: %s" % (obj["code"], obj["result"]))
                 if obj["code"] == 0:
@@ -797,7 +689,10 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                     "Inventory collector failed with return code %s" % obj["code"]
                 )
             if not os.path.exists(inventoryfile) or os.path.getsize(inventoryfile) == 0:
-                logger.warning("Inventory file missing or empty: skipping this cycle (%s)" % inventoryfile)
+                logger.warning(
+                    "Inventory file %s is missing or empty, inventory not sent",
+                    inventoryfile,
+                )
                 return
             try:
                 result["data"]["inventory"], boolchange = compact_xml(inventoryfile)
@@ -827,10 +722,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                         date=None,
                     )
             except Exception as e:
-                logger.error(
-                    "An error occured while calling the plugin:  %s" % str(e)
-                )
-                logger.error("We got the backtrace\n%s" % (traceback.format_exc()))
                 xmppobject.xmpplog(
                     "Inventory error %s " % str(e),
                     type="deploy",
@@ -849,15 +740,14 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             )
             dataerreur["data"]["error_type"] = e.__class__.__name__
             dataerreur["data"]["error_detail"] = str(e)
-            logger.error("An error occured while calling the plugin:  %s" % str(e))
-            logger.error("We got the backtrace\n%s" % (traceback.format_exc()))
-            logger.error("Send error message\n%s" % dataerreur)
+            logger.exception(
+                "Inventory failed, error sent to %s", xmppobject.sub_inventory
+            )
             xmppobject.send_message(
                 mto=xmppobject.sub_inventory, mbody=json.dumps(dataerreur), mtype="chat"
             )
             msg.append(dataerreur["data"]["msg"])
             for mesg in msg:
-                logger.debug(mesg)
                 xmppobject.xmpplog(
                     mesg,
                     type="deploy",
@@ -883,14 +773,17 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         )
         if executed_commands:
             dataerreur["data"]["command_trace"] = executed_commands[-3:]
-        logger.error("Inventory payload is missing, sending structured error\n%s" % dataerreur)
+        logger.error(
+            "Inventory collection produced no inventory, error sent to %s",
+            xmppobject.sub_inventory,
+        )
         xmppobject.send_message(
             mto=xmppobject.sub_inventory, mbody=json.dumps(dataerreur), mtype="chat"
         )
         return
 
     if data["forced"] == "forced" or boolchange:
-        logger.debug("inventory is injected to :  %s" % xmppobject.sub_inventory)
+        logger.info("Inventory sent to %s", xmppobject.sub_inventory)
         xmppobject.send_message(
             mto=xmppobject.sub_inventory, mbody=json.dumps(result), mtype="chat"
         )
@@ -911,7 +804,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                 {"action": "resultkiosk", "data": {"subaction": "inventory"}}
             )
     else:
-        logger.debug("inventory is not injected")
         xmppobject.xmpplog(
             "inventory is not injected",
             type="deploy",
@@ -1006,17 +898,16 @@ def compact_xml(inputfile, graine=""):
         oldfingerprintinventory = utils.file_get_contents(manefilefingerprintinventory)
     utils.file_put_contents_w_a(manefilefingerprintinventory, fingerprintinventory)
     if fingerprintinventory == oldfingerprintinventory:
-        logger.debug("no significant change in inventory.")
+        logger.debug("Inventory unchanged, not sent")
 
         return strinventorysave, False
-    logger.debug("inventory is modify.")
     return strinventorysave, True
 
 
 def merge_additional_content(xml_files, output_file):
     """Fusionne plusieurs XML d'inventaire partiel en un seul fichier.
 
-    fusioninventory/glpi-agent n'accepte qu'un seul `--additional-content`.
+    glpi-agent n'accepte qu'un seul `--additional-content`.
     On regroupe donc le contenu de tous les <CONTENT> dans un <REQUEST> unique.
 
     Args:
@@ -1034,7 +925,9 @@ def merge_additional_content(xml_files, output_file):
         try:
             root = ET.parse(xml_file).getroot()
         except Exception as exc:
-            logger.error("Cannot parse additional-content %s: %s", xml_file, exc)
+            logger.error(
+                "Inventory additional content %s cannot be parsed: %s", xml_file, exc
+            )
             continue
         src_content = root.find("CONTENT") if root.tag == "REQUEST" else root
         if src_content is None:
@@ -1063,7 +956,7 @@ def collect_browser_extensions(xmppobject, existing_xml=""):
     Returns:
         Le chemin du XML a injecter, ou existing_xml inchange si la collecte echoue.
     """
-    logger.debug("[browserext] collect")
+    logger.debug("Collecting browser extensions and Office add-ins")
     script_path = os.path.abspath(
         os.path.join(
             os.path.dirname(os.path.realpath(__file__)),
@@ -1073,7 +966,7 @@ def collect_browser_extensions(xmppobject, existing_xml=""):
         )
     )
     if not os.path.exists(script_path):
-        logger.error("[browserext] script introuvable: %s", script_path)
+        logger.error("Browser extensions inventory script not found at %s", script_path)
         return existing_xml
 
     # Interpreteur Python : dans un service Windows, sys.executable vaut souvent
@@ -1092,7 +985,9 @@ def collect_browser_extensions(xmppobject, existing_xml=""):
                 python_exe = cand
                 break
     logger.debug(
-        "[browserext] python_exe=%s (sys.executable=%s)", python_exe, sys.executable
+        "Browser extensions inventory uses Python interpreter %s (sys.executable is %s)",
+        python_exe,
+        sys.executable,
     )
 
     browserext_xml = os.path.join(pulseTempDir(), "browserext_inventory.xml")
@@ -1122,21 +1017,33 @@ def collect_browser_extensions(xmppobject, existing_xml=""):
                     uid, python_exe, script_path, browserext_xml,
                 )
             except Exception as exc:
-                logger.warning("[browserext] fallback root (asuser resolve failed): %s", exc)
+                logger.warning(
+                    "Browser extensions inventory will run as root, console user lookup failed: %s",
+                    exc,
+                )
 
-    logger.debug("[browserext] cmd=%s", cmd)
+    logger.debug("Running browser extensions inventory command %s", cmd)
+    # The file of a previous run must not be sent again when nothing is found now
+    if os.path.exists(browserext_xml):
+        os.remove(browserext_xml)
     try:
         obj = utils.simplecommand(cmd)
-        logger.debug("[browserext] returncode=%s", obj.get("code"))
     except Exception as exc:
-        logger.error("[browserext] echec lancement du script: %s", exc)
+        logger.error(
+            "Browser extensions inventory script could not be started: %s", exc
+        )
         return existing_xml
 
     if not os.path.exists(browserext_xml):
-        logger.warning("[browserext] aucun XML genere: %s", browserext_xml)
+        # The script writes no file when it finds nothing
+        if obj.get("code") == 0:
+            logger.debug("No browser extension or Office add-in found")
+        else:
+            logger.warning(
+                "Browser extensions inventory failed, script returned code %s",
+                obj.get("code"),
+            )
         return existing_xml
-
-    logger.debug("[browserext] XML genere: %s", browserext_xml)
 
     # Fusion avec un eventuel enrichissement deja present (USB/imprimantes...).
     if existing_xml and os.path.exists(existing_xml):
@@ -1158,9 +1065,6 @@ def extend_xmlfile(xmppobject):
     dataFileCleaned = dataFileCleaned.replace("},]", "}]")
     dataFileCleaned = dataFileCleaned.replace("    ", " ")
     dataFileCleaned = dataFileCleaned.replace("  ", " ")
-    logger.debug(
-        "The informations that will be loaded by json are: %s", dataFileCleaned
-    )
     data = json.loads(dataFileCleaned)
     if "action" in data:
         if data["action"] == "HwInfo":

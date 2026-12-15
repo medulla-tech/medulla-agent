@@ -9,7 +9,6 @@ import logging
 from .utils import loadjsonfile
 from os import listdir
 import time
-import traceback
 
 
 def clean_session(folder_session):
@@ -27,8 +26,10 @@ def clean_session(folder_session):
             if (data_dict["timevalid"] + creation) < tt:
                 os.remove(File)
         except BaseException:
+            logging.getLogger().warning(
+                "Failed to read session file %s, file removed", File
+            )
             os.remove(File)
-            errorstr = f"{traceback.format_exc()}"
 
 
 class Session(Exception):
@@ -67,7 +68,6 @@ class sessiondatainfo:
         self.pathfile = pathfile
         if pathfile is None:
             raise Sessionpathsauvemissing
-        logging.getLogger().debug("Creation manager session")
 
     def jsonsession(self):
         session = {
@@ -86,7 +86,6 @@ class sessiondatainfo:
             False, otherwise
         """
         namefilesession = os.path.join(self.pathfile, self.sessionid)
-        logging.getLogger().debug(f"Create session: {self.sessionid}")
         session = {
             "sessionid": self.sessionid,
             "timevalid": self.timevalid,
@@ -98,9 +97,8 @@ class sessiondatainfo:
             return True
         except Exception as e:
             logging.getLogger().error(
-                f"We encountered an issue while creating the session {namefilesession}"
+                "Failed to write session file %s: %s", namefilesession, e
             )
-            logging.getLogger().error(f"The error is {str(e)}")
             if os.path.isfile(namefilesession):
                 os.remove(namefilesession)
             return False
@@ -108,13 +106,11 @@ class sessiondatainfo:
 
     def updatesessionfromfile(self):
         namefilesession = os.path.join(self.pathfile, self.sessionid)
-        logging.getLogger().debug("UPDATE SESSION")
         try:
             session = loadjsonfile(namefilesession)
         except BaseException:
             logging.getLogger().error(
-                "update session [unable to read the list of session files] del fichier"
-                % namefilesession
+                "Failed to read session file %s, file removed", namefilesession
             )
             if os.path.isfile(namefilesession):
                 os.remove(namefilesession)
@@ -139,7 +135,7 @@ class sessiondatainfo:
         self.timevalid = self.timevalid - 1
         if self.timevalid > 0:
             return self.sauvesession()
-        logging.getLogger().debug("call function end session")
+        logging.getLogger().debug("Session %s expired", self.sessionid)
         self.callend()
         return True
 
@@ -150,7 +146,6 @@ class sessiondatainfo:
         return sessionid == self.sessionid
 
     def callend(self):
-        logging.getLogger().debug("function signal end")
         if self.handlefunc is not None:
             self.handlefunc(self.datasession)
         if self.eventend is not None:
@@ -177,7 +172,6 @@ class session:
             )
         if not os.path.exists(self.dirsavesession):
             os.makedirs(self.dirsavesession, mode=0o007)
-        logging.getLogger().debug(f"Manager Session : {self.dirsavesession}")
 
     def clearallfilesession(self):
         listfilesession = [
@@ -198,7 +192,7 @@ class session:
     def createsessiondatainfo(
         self, sessionid, datasession={}, timevalid=10, eventend=None
     ):
-        logging.getLogger().debug(f"Creation d'une Session : {self.dirsavesession}")
+        logging.getLogger().debug("Session %s created", sessionid)
         obj = sessiondatainfo(
             sessionid, datasession, timevalid, eventend, pathfile=self.dirsavesession
         )
@@ -212,7 +206,7 @@ class session:
             session = loadjsonfile(namefilesession)
         except BaseException:
             logging.getLogger().error(
-                f"reading file session error : del session file : {namefilesession}"
+                "Failed to read session file %s, file removed", namefilesession
             )
             if os.path.isfile(namefilesession):
                 os.remove(namefilesession)
@@ -223,13 +217,11 @@ class session:
             and "sessionreload" in session["datasession"]["data"]
             and session["datasession"]["data"]["sessionreload"] is True
         ):
-            logging.getLogger().debug(
-                f"Reload Session {self.dirsavesession} :  signaled reloadable"
-            )
             return True
         else:
             logging.getLogger().debug(
-                f"Remove Session {self.dirsavesession} :  No signaled reloadable"
+                "Session file %s removed, the session is not marked as reloadable",
+                os.path.basename(namefilesession),
             )
             os.remove(namefilesession)
             return False
@@ -242,7 +234,9 @@ class session:
                 if (os.path.isfile(x) and os.path.basename(x).startswith(("command", "update")))
             ]
         except Session as e:
-            logging.getLogger().error("unable to read the list of session files")
+            logging.getLogger().error(
+                "Failed to list the session files of %s: %s", self.dirsavesession, e
+            )
             return False
         for filesession in listfilesession:
             if self.removefilesessionifnotsignal(filesession):
@@ -254,15 +248,17 @@ class session:
                         raise SessionkeyError
                     objsession.pathfile = self.dirsavesession
                     objsession.updatesessionfromfile()
-                    logging.getLogger().debug(f"load session {objsession}")
+                    logging.getLogger().debug(
+                        "Session %s reloaded from its file", objsession.sessionid
+                    )
                 except SessionkeyError:
                     objsession = self.createsessiondatainfo(
                         os.path.basename(filesession)
                     )
                     objsession.updatesessionfromfile()
-                    logging.getLogger().debug(f"creation sesssion {objsession}")
-            else:
-                logging.getLogger().debug(f"do not load session {filesession}")
+                    logging.getLogger().debug(
+                        "Session %s restored from its file", objsession.sessionid
+                    )
         return True
 
     def sauvesessions(self):
@@ -293,11 +289,11 @@ class session:
 
     def __aff__(self, x):
         if x is not None:
-            print(x)
+            logging.getLogger().debug("Session in memory: %s", x)
 
     def __affid__(self, x):
         if x is not None:
-            print(x.sessionid)
+            logging.getLogger().debug("Session in memory: %s", x.sessionid)
 
     def len(self):
         return len(self.sessiondata)
@@ -307,7 +303,6 @@ class session:
 
     def afficheid(self):
         if len(self.sessiondata) != 0:
-            print("liste session existe")
             list(map(self.__affid__, self.sessiondata))
 
     def sessionfromsessiondata(self, sessionid):

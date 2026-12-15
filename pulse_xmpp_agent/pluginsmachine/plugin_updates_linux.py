@@ -37,7 +37,7 @@ from lib import utils
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.3", "NAME": "updates_linux", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "1.4", "NAME": "updates_linux", "TYPE": "machine", "OS": ["linux"]}  # fmt: skip
 
 REPORT_FORMAT = 1
 REPORT_INTERVAL = 86400
@@ -174,13 +174,14 @@ def send_report(xmppobject, wait):
             return
         family = family_of(release)
         if family == "apt" and not apt_idle(wait):
-            logger.debug("Linux updates report: apt or dpkg running, not sent")
+            logger.debug("Linux updates report not sent: apt or dpkg is running")
             return
         # Before the report: a change during the collection is seen by the next check
         fingerprint = state_fingerprint(family)
-        logger.debug("Linux updates report: collecting")
         report = build_report()
-        logger.debug("Linux updates report: %d packages, sending" % len(report["packages"]))
+        logger.debug(
+            "Sending the Linux updates report with %d packages", len(report["packages"])
+        )
         xmppobject.send_message(
             mto=getattr(xmppobject, "sub_updates", "master_upd@pulse"),
             mbody=json.dumps(
@@ -196,9 +197,8 @@ def send_report(xmppobject, wait):
         )
         if fingerprint is not None:
             utils.file_put_contents(fingerprint_path(), fingerprint)
-        logger.debug("Linux updates report: sent")
     except Exception:
-        logger.error("Linux updates report failed\n%s" % traceback.format_exc())
+        logger.exception("Linux updates report failed")
     finally:
         lock.release()
 
@@ -210,9 +210,9 @@ def clean_legacy(xmppobject):
             path = os.path.join(getattr(xmppobject.config, folder), name)
             if os.path.isfile(path):
                 os.remove(path)
-                logger.info("Legacy file removed: %s" % path)
+                logger.debug("Legacy updates file %s removed", path)
         except Exception as error:
-            logger.warning("Legacy file %s not removed: %s" % (name, error))
+            logger.warning("Legacy updates file %s not removed: %s", name, error)
 
 
 def apt_running():
@@ -279,7 +279,7 @@ def build_report():
     try:
         status, error, packages = SEARCHES[family]()
     except Exception as error:
-        logger.error("Linux updates search failed\n%s" % traceback.format_exc())
+        logger.exception("Linux updates search failed")
         status, error, packages = "failed", str(error)[:1000], []
     report["search"] = search_result(status, error, started)
     report["packages"] = packages
@@ -287,12 +287,12 @@ def build_report():
     try:
         report["installed"] = HISTORIES[family](time.time() - HISTORY_DAYS * 86400)
     except Exception:
-        logger.error("Linux updates history failed\n%s" % traceback.format_exc())
+        logger.exception("Linux updates history failed")
     report["policy"] = automatic_updates(family)
     try:
         report["upgrade"] = release_upgrade(release)
     except Exception:
-        logger.error("Release upgrade check failed\n%s" % traceback.format_exc())
+        logger.exception("Linux release upgrade check failed")
     return report
 
 
@@ -307,7 +307,7 @@ def search_result(status, error, started):
 
 def run(command, timeout=COMMAND_TIMEOUT):
     """(exit code, stdout, stderr); exit code None on timeout."""
-    logger.debug("Linux updates report: running %s" % " ".join(command))
+    logger.debug("Running %s for the Linux updates report", " ".join(command))
     try:
         process = subprocess.run(
             command,
@@ -481,7 +481,7 @@ def leapp_pending():
     try:
         os.remove(LEAPP_MARKER)
     except OSError as error:
-        logger.warning("%s not removed: %s" % (LEAPP_MARKER, error))
+        logger.warning("Leapp marker %s not removed: %s", LEAPP_MARKER, error)
     return False
 
 

@@ -6,16 +6,13 @@ import logging
 import os
 from lib.utils import set_logging_level
 
-plugin = {"VERSION": "1.5", "NAME": "force_setup_agent", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.6", "NAME": "force_setup_agent", "TYPE": "all"}  # fmt: skip
 
 logger = logging.getLogger()
 
 
 @set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.debug("###################################################")
-    logger.debug(f'call {plugin} from {message["from"]}')
-    logger.debug("###################################################")
     namefilebool = os.path.join(
         os.path.dirname(os.path.realpath(__file__)), "..", "BOOLCONNECTOR"
     )
@@ -29,7 +26,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
     file = open(force_reconfiguration, "w")
     file.close()
     msg = "QA : Reconfigure machine agent immediately"
-    logger.debug(msg)
+    logger.info("Agent reconfiguration requested by a quick action")
     objectxmpp.xmpplog(
         msg,
         type="Master",

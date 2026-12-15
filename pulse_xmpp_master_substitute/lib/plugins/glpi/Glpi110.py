@@ -295,9 +295,9 @@ class Glpi110(DatabaseHelper):
         ):
             setattr(self, i, Table(i, self.metadata, autoload_with=self.engine_glpi))
             j = self.getTableName(i)
-            exec("class %s(DbTOA): pass" % j)
-            mapper_registry.map_imperatively(eval(j), getattr(self, i))
-            self.klass[i] = eval(j)
+            klass = type(j, (DbTOA,), {})
+            mapper_registry.map_imperatively(klass, getattr(self, i))
+            self.klass[i] = klass
 
         # declare all the glpi_device* and glpi_computer_device*
         # two of these tables have a nomenclature one (devicecasetypes and devicememorytypes) but we dont need it for the moment.
@@ -321,9 +321,9 @@ class Glpi110(DatabaseHelper):
         for i in self.devices:
             setattr(self, i, Table("glpi_%s" % i, self.metadata, autoload_with=self.engine_glpi))
             j = self.getTableName(i)
-            exec("class %s(DbTOA): pass" % j)
-            mapper_registry.map_imperatively(eval(j), getattr(self, i))
-            self.klass[i] = eval(j)
+            klass = type(j, (DbTOA,), {})
+            mapper_registry.map_imperatively(klass, getattr(self, i))
+            self.klass[i] = klass
 
             setattr(
                 self,
@@ -337,9 +337,9 @@ class Glpi110(DatabaseHelper):
                 ),
             )
             j = self.getTableName("computers_%s" % i)
-            exec("class %s(DbTOA): pass" % j)
-            mapper_registry.map_imperatively(eval(j), getattr(self, "computers_%s" % i))
-            self.klass["computers_%s" % i] = eval(j)
+            klass = type(j, (DbTOA,), {})
+            mapper_registry.map_imperatively(klass, getattr(self, "computers_%s" % i))
+            self.klass["computers_%s" % i] = klass
 
         # entity
         self.entities = Table("glpi_entities", self.metadata, autoload_with=self.engine_glpi)

@@ -7,22 +7,15 @@ import json
 import logging
 import pathlib
 import platform
-import datetime
 import subprocess
 import configparser
 from lib.agentconffile import directoryconffile
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.4", "NAME": "scheduling_websocket_logs", "TYPE": "relayserver", "SCHEDULED": True}
+plugin = {"VERSION": "1.5", "NAME": "scheduling_websocket_logs", "TYPE": "relayserver", "SCHEDULED": True}
 SCHEDULE = {"schedule": "*/5 * * * *", "nb": -1}
 
 def schedule_main(objectxmpp):
-    date = datetime.datetime.now()
-    logger.debug("================= scheduling_websocket_logs =================")
-    logger.debug(f"call scheduled {plugin} at {str(date)}")
-    logger.debug(f"crontab {SCHEDULE}")
-    logger.debug("============================================================")
-
     log_config = read_config_file()
     if not log_config:
         logger.error("The configuration could not be read.")
@@ -184,6 +177,6 @@ def start_websocket_server(log_config):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL
             )
-        logger.info(f"WebSocket server launched (PID: {process.pid})")
+        logger.info(f"WebSocket server launched, PID {process.pid}")
     except Exception as e:
         logger.error(f"Error when launching the WebSocket server: {e}")

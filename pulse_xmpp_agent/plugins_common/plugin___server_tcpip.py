@@ -27,7 +27,7 @@ import select
 import threading
 import ast
 import json
-import pickle
+
 
 from lib.agentconffile import directoryconffile
 from lib.utils import (
@@ -41,7 +41,7 @@ from lib.utils import (
 # file : pluginsmachine/plugin___server_tcpip.py
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.5", "NAME": "__server_tcpip", "TYPE": "all", "INFO": "code"}  # fmt: skip
+plugin = {"VERSION": "1.6", "NAME": "__server_tcpip", "TYPE": "all", "INFO": "code"}  # fmt: skip
 
 
 def _is_network_event_payload(payload):
@@ -55,18 +55,15 @@ def _is_network_event_payload(payload):
 @set_logging_level
 def action(xmppobject, action):
     try:
-        logger.debug(f"call plugin code {plugin} ")
         compteurcallplugin = getattr(xmppobject, f"num_call{action}")
 
         if compteurcallplugin == 0:
-            logger.debug("INITIALIZATION")
             read_conf_server_tcpip_agent_machine(xmppobject)
 
             asyncio.run(run_server(xmppobject))
 
-    except Exception as e:
-        logger.error(f"Plugin load_TCI/IP, we encountered the error {str(e)}")
-        logger.error(f"We hit the backtrace {traceback.format_exc()}")
+    except Exception:
+        logger.exception("Local command server could not be started")
 
 
 def read_conf_server_tcpip_agent_machine(xmppobject):
@@ -105,9 +102,6 @@ def read_conf_server_tcpip_agent_machine(xmppobject):
             and vars(xmppobject.config)["ars_local_port"] is not None
         ):
             xmppobject.port_tcp_kiosk = vars(xmppobject.config)["ars_local_port"]
-            logger.warning(
-                f"Parameter TCP/IP port in section [kiosk]/ars_local_port in relayconf.ini: {xmppobject.port_tcp_kiosk}"
-            )
     elif xmppobject.config.agenttype in ["machine"]:
         prefixe_agent = "am_"
         # If a specific port is defined in the machine config, use it
@@ -116,16 +110,10 @@ def read_conf_server_tcpip_agent_machine(xmppobject):
             and vars(xmppobject.config)["am_local_port"] is not None
         ):
             xmppobject.port_tcp_kiosk = vars(xmppobject.config)["am_local_port"]
-            logger.warning(
-                f"Parameter TCP/IP port in section [kiosk]/am_local_port in agentconf.ini: {xmppobject.port_tcp_kiosk}"
-            )
 
     # Construct the configuration file path for the plugin
     configfilename = os.path.join(
         directoryconffile(), prefixe_agent + plugin["NAME"] + ".ini"
-    )
-    logger.info(
-        f"Optional local config file for plugin 'server_tcpip' is: {configfilename}"
     )
 
     # Check if the configuration file exists
@@ -139,33 +127,36 @@ def read_conf_server_tcpip_agent_machine(xmppobject):
             # Override port if specified in the config
             if Config.has_option("server_tcpip", "port_tcpip"):
                 xmppobject.port_tcp_kiosk = Config.getint("server_tcpip", "port_tcpip")
-                logger.warning(
-                    "Local config overrides TCP/IP port in section [server_tcpip]/port_tcpip"
+                logger.debug(
+                    "Local command server port set to %s by %s",
+                    xmppobject.port_tcp_kiosk,
+                    configfilename,
                 )
             # Override buffer size if specified in the config
             if Config.has_option("server_tcpip", "sizebufferrecv"):
                 xmppobject.sizebufferrecv = Config.getint(
                     "server_tcpip", "sizebufferrecv"
                 )
-                logger.warning(
-                    "Local config overrides buffer size in section [server_tcpip]/sizebufferrecv"
+                logger.debug(
+                    "Local command server buffer size set to %s by %s",
+                    xmppobject.sizebufferrecv,
+                    configfilename,
                 )
             # Override AES encryption flag if specified in the config
             if Config.has_option("server_tcpip", "encryptionAES"):
                 xmppobject.encryptionAES = Config.getboolean(
                     "server_tcpip", "encryptionAES"
                 )
-                logger.warning(
-                    "Local config overrides AES encryption flag in section [server_tcpip]/encryptionAES"
+                logger.debug(
+                    "Local command server AES encryption set to %s by %s",
+                    xmppobject.encryptionAES,
+                    configfilename,
                 )
     else:
-        # Log a warning if the configuration file does not exist
-        logger.warning(
-            f"Local configuration file {configfilename} for plugin {plugin['NAME']} does not exist"
+        logger.debug(
+            "Configuration file %s of the local command server is missing, using defaults",
+            configfilename,
         )
-
-    # Log the final port that will be used by the TCP/IP kiosk
-    logger.warning(f"port_tcp_kiosk is {xmppobject.port_tcp_kiosk}")
 
 
 def client_info(client, show_info=False):
@@ -207,12 +198,13 @@ def client_info(client, show_info=False):
 
     # Optionally log the socket information for debugging purposes
     if show_info:
-        logger.debug("Socket Information")
-        logger.debug(f"Address Family: {adressfamily}")
-        logger.debug(f"Socket Type: {clienttype}")
-        logger.debug(f"Protocol: {proto}")
-        logger.debug(f"Listening Address: {addresslisten}:{portlisten}")
-        logger.debug(f"Remote Address: {adressrecept}:{portrecept}")
+        logger.debug(
+            "Local command server client connected from %s:%s to %s:%s",
+            adressrecept,
+            portrecept,
+            addresslisten,
+            portlisten,
+        )
 
     # Return the collected information as a dictionary
     return {
@@ -233,7 +225,6 @@ def _convert_string(data):
     This function attempts to convert the input data into one of the following formats:
     - If the data is in bytes format:
       - Checks if the data is Base64 encoded. If so, it decodes it.
-      - Attempts to deserialize the data using `pickle`.
       - If deserialization fails, tries to decode the bytes as a UTF-8 string.
     - If the data is in string format:
       - Attempts to evaluate the string as a Python literal (e.g., list, dict, tuple, set).
@@ -250,31 +241,28 @@ def _convert_string(data):
                 If conversion fails, the original data is returned.
     """
 
-    # Decode tries base64 -> pickle -> utf-8 -> literal/json/yaml; most attempts
-    # fail normally (e.g. pickle on JSON), so we log only real errors, not each try.
+    # Decode tries base64 -> utf-8 -> literal/json/yaml; most attempts
+    # fail normally, so we log only real errors, not each try.
     if isinstance(data, bytes):
         # Decodage Base64 si applicable
         if isBase64(data):
             try:
                 data = base64.b64decode(data)
             except Exception as e:
-                logger.error(f"Erreur lors du decodage Base64 : {e}")
+                logger.error(
+                    "Local command server could not decode a base64 message: %s", e
+                )
                 return None
 
-        # Tentative de deserialisation avec pickle (echoue normalement sur du JSON)
-        try:
-            return pickle.loads(data)
-        except pickle.UnpicklingError:
-            pass
-        except Exception as e:
-            logger.error(f"Erreur lors de la deserialisation pickle : {e}")
-            return None
+        # Les clients locaux (kiosk, networkevents) n'envoient que du JSON.
 
         # Tentative de decodage en chaine UTF-8
         try:
             data = data.decode("utf-8")
         except UnicodeDecodeError as e:
-            logger.error(f"Erreur lors du decodage UTF-8 : {e}")
+            logger.error(
+                "Local command server could not decode a message as UTF-8: %s", e
+            )
             return None
 
     # Verification et traitement des donnees de type str
@@ -295,7 +283,7 @@ def _convert_string(data):
 
         # Tentative de parsing YAML
         try:
-            return yaml.load(data, Loader=yaml.Loader)
+            return yaml.safe_load(data)
         except yaml.YAMLError:
             pass
 
@@ -328,7 +316,8 @@ async def handle_client(client, xmppobject):
         # Allow only local clients to connect
         if infoclient["adress_recept"] != "127.0.0.1":
             logger.error(
-                "Only a local client will be allowed to connect to the server."
+                "Local command server refused a connection from %s, only local clients are allowed",
+                infoclient["adress_recept"],
             )
             return
 
@@ -339,20 +328,20 @@ async def handle_client(client, xmppobject):
             # Check if the received message is potentially incomplete
             if len(request) >= xmppobject.sizebufferrecv:
                 logger.warning(
-                    f"Message may be incomplete: size of received message equals max buffer size ({xmppobject.sizebufferrecv}). Verify the sizebufferrecv parameter."
+                    "Local command server received a message that fills its %s bytes buffer and may be truncated, check the sizebufferrecv parameter",
+                    xmppobject.sizebufferrecv,
                 )
 
             # Handle AES decryption if encryption is enabled
             if xmppobject.encryptionAES and len(xmppobject.config.keyAES32) > 0:
                 if not isBase64(request.strip()):
-                    logger.warning("Input message is not encrypted.")
-                else:
-                    logger.warning("Input message is base64 encoded.")
+                    logger.warning(
+                        "Local command server received a message that is not encrypted while AES encryption is enabled"
+                    )
 
                 # Decrypt the request using AES
                 cipher = AESCipher(xmppobject.config.keyAES32)
                 request = cipher.decrypt(str(request.decode("utf8")))
-                logger.warning(f"Decrypted request data: {request}")
 
             # Convert the received request into a Python object
             requestobj = _convert_string(request)
@@ -372,9 +361,12 @@ async def handle_client(client, xmppobject):
                     or testresult == "exit"
                     or testresult == "end"
                 ):
-                    logger.debug("Receiving a 'connection end' request")
+                    pass
                 else:
-                    logger.warning(f"Receiving data: {requestobj}")
+                    logger.warning(
+                        "Local command server ignored a text message of %d characters that is not a command",
+                        len(requestobj),
+                    )
 
                 # Send a default response to the client and exit the loop
                 await loop.sock_sendall(client, "no result".encode("utf-8"))
@@ -386,8 +378,8 @@ async def handle_client(client, xmppobject):
                     # Compatibilite avec le chemin historique pipe: on route les
                     # evenements reseau dans la meme queue de traitement.
                     if _is_network_event_payload(requestobj):
-                        logger.info(
-                            "changement interface: interface=%s additionalinterface=%s removedinterface=%s",
+                        logger.debug(
+                            "Network interface change received, interfaces %s, added %s, removed %s",
                             requestobj.get("interface", []),
                             requestobj.get("additionalinterface", []),
                             requestobj.get("removedinterface", []),
@@ -399,7 +391,7 @@ async def handle_client(client, xmppobject):
                             await loop.sock_sendall(client, "no result".encode("utf-8"))
                             break
                         logger.warning(
-                            "Network event received on TCP but queue_recv_tcp_to_xmpp is missing; fallback to direct handler"
+                            "Network interface change received but the agent queue is missing, handling it directly"
                         )
 
                     # Delegate request handling to the xmppobject
@@ -436,7 +428,7 @@ async def handle_client(client, xmppobject):
                                 ConnectionAbortedError,
                             ):
                                 logger.warning(
-                                    "Client disconnected before sending the response."
+                                    "Local command server client disconnected before the answer was sent"
                                 )
                         else:
                             try:
@@ -449,7 +441,7 @@ async def handle_client(client, xmppobject):
                                 ConnectionAbortedError,
                             ):
                                 logger.warning(
-                                    "Client disconnected before sending the response."
+                                    "Local command server client disconnected before the answer was sent"
                                 )
 
                     elif isinstance(result, bytes):
@@ -468,7 +460,7 @@ async def handle_client(client, xmppobject):
                                 ConnectionAbortedError,
                             ):
                                 logger.warning(
-                                    "Client disconnected before sending the response."
+                                    "Local command server client disconnected before the answer was sent"
                                 )
                         except Exception as e:
                             try:
@@ -480,13 +472,17 @@ async def handle_client(client, xmppobject):
                                 ConnectionAbortedError,
                             ):
                                 logger.warning(
-                                    "Client disconnected before sending the response."
+                                    "Local command server client disconnected before the answer was sent"
                                 )
 
-                        logger.warning(f"Type of received data: {type(result)}")
+                        logger.warning(
+                            "Local command server got an answer of unexpected type %s",
+                            type(result),
+                        )
                     break  # Exit the loop after processing the request
 
                 except Exception as e:
+                    logger.exception("Local command server failed to handle a request")
                     try:
                         # Handle any exceptions that occur during request processing
                         await loop.sock_sendall(client, str(e).encode("utf-8"))
@@ -496,16 +492,13 @@ async def handle_client(client, xmppobject):
                         ConnectionAbortedError,
                     ):
                         logger.warning(
-                            "Client disconnected before sending the response."
+                            "Local command server client disconnected before the answer was sent"
                         )
                     break
 
     except Exception:
         # Log any unexpected errors that occur in the main loop
-        logger.error(
-            "We hit a backtrace in the handle_client function \n %s"
-            % traceback.format_exc()
-        )
+        logger.exception("Local command server client connection failed")
     finally:
         # Close the client connection
         client.close()
@@ -532,13 +525,13 @@ async def run_server(xmppobject):
         linux_command = (
             f'netstat -lnt4p | grep python | grep ":{xmppobject.port_tcp_kiosk}"'
         )
-        logger.warning(f"Linux command: {linux_command}")
         result = simplecommand(linux_command)
 
         # If there's a result, it means the server is already running
         if len(result["result"]) > 0:
             logger.debug(
-                f"The TCP/IP kiosk server is already running locally on port {xmppobject.port_tcp_kiosk}"
+                "Local command server already listening on port %s, not started again",
+                xmppobject.port_tcp_kiosk,
             )
             return
     elif sys.platform.startswith("darwin"):
@@ -549,13 +542,13 @@ async def run_server(xmppobject):
         macos_command = (
             f'netstat -an -p tcp | grep LISTEN | grep "\\.{xmppobject.port_tcp_kiosk} "'
         )
-        logger.warning(f"macOS command: {macos_command}")
         result = simplecommand(macos_command)
 
         # If there's a result, it means the server is already running
         if len(result["result"]) > 0:
             logger.debug(
-                f"The TCP/IP kiosk server is already running locally on port {xmppobject.port_tcp_kiosk}"
+                "Local command server already listening on port %s, not started again",
+                xmppobject.port_tcp_kiosk,
             )
             return
     elif sys.platform.startswith("win"):
@@ -566,12 +559,16 @@ async def run_server(xmppobject):
         # If there's a result, it means the server is already running
         if len(result["result"]) > 0:
             logger.debug(
-                f"The TCP/IP kiosk server is already running locally on port {xmppobject.port_tcp_kiosk}"
+                "Local command server already listening on port %s, not started again",
+                xmppobject.port_tcp_kiosk,
             )
             return
     else:
         # Unsupported OS
-        logger.error(f"Operating system {sys.platform} is not supported")
+        logger.error(
+            "Local command server not started, operating system %s is not supported",
+            sys.platform,
+        )
         return
 
     # Create a TCP socket for the server
@@ -582,10 +579,11 @@ async def run_server(xmppobject):
         # Bind the server to localhost on the specified port
         server.bind(("localhost", xmppobject.port_tcp_kiosk))
         server.listen(8)  # Listen for incoming connections, with a backlog of 8
-    except Exception as e:
+    except Exception:
         # Log any errors during binding or listening
-        logger.error(f"The run_server function failed with the error: {str(e)}")
-        logger.error("Traceback:\n%s" % traceback.format_exc())
+        logger.exception(
+            "Local command server cannot listen on port %s", xmppobject.port_tcp_kiosk
+        )
         return
 
     # Set the socket to non-blocking mode for use with asyncio

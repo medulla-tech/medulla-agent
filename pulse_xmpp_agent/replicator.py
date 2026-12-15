@@ -391,6 +391,23 @@ def module_needed(agent_image, verbose=False):
     return True
 
 
+def image_is_complete(descriptor):
+    list_script_python_for_update = [
+        "agentxmpp.py",
+        "launcher.py",
+        "connectionagent.py",
+        "replicator.py",
+    ]
+    return bool(
+        descriptor["version"]
+        and descriptor["lib_agent"]
+        and all(
+            filename in descriptor["program_agent"]
+            for filename in list_script_python_for_update
+        )
+    )
+
+
 if __name__ == "__main__":
     # execute only if run as a script
     # ce programme doit repliquer un agent image to l'emplacement de l'agent.
@@ -510,6 +527,10 @@ if __name__ == "__main__":
         print(objdescriptorimage.dir_agent_base)
         print(json.dumps(descriptorimage, indent=4))
         print("--------------------------------------------")
+    if not image_is_complete(descriptorimage):
+        # An empty descriptor would mark every agent file as unused
+        print(f"Agent image {img_agent} is empty or incomplete, nothing changed")
+        sys.exit(120)
     boolinstalldirect = True
     if descriptorimage["fingerprint"] == descriptoragent["fingerprint"]:
         if options.verbose or options.info or options.dry_run:

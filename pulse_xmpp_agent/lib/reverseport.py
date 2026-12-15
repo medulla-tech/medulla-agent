@@ -20,14 +20,17 @@ class reverse_port_ssh:
 
     def add_port(self, number_port):
         filenumberport = os.path.join(self.directoryreverseport, f"{number_port}")
-        logger.debug(f"{filenumberport}")
         if not os.path.exists(filenumberport):
             try:
                 os.mknod(filenumberport)
-            except OSError:
-                logger.warning(f"the {filenumberport} file exist")
+            except OSError as e:
+                logger.warning(
+                    "Reverse SSH port marker %s not created: %s", filenumberport, e
+                )
             except Exception as e:
-                logger.error(f"creation port id {filenumberport} : [{str(e)}]")
+                logger.error(
+                    "Failed to create reverse SSH port marker %s: %s", filenumberport, e
+                )
 
     def reverse_exist(self, number_port):
         cmd = f'netstat -an | egrep "tcp.*:{number_port}.*LISTEN"'
@@ -55,9 +58,7 @@ class reverse_port_ssh:
             if len(res["result"]) == 1:
                 self.stop_reverse(res["result"][0].strip(" \n\r\t"))
             try:
-                logger.debug(
-                    f'rm {os.path.join(self.directoryreverseport, f"{number_port}")}'
-                )
+                logger.debug("Reverse SSH port %s is unused, marker removed", number_port)
                 os.remove(os.path.join(self.directoryreverseport, f"{number_port}"))
             except Exception:
                 pass

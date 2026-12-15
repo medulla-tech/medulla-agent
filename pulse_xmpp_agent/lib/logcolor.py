@@ -92,6 +92,10 @@ def add_coloring_to_emit_windows(fn):
 
 def add_coloring_to_emit_ansi(fn):
     # add methods we need to the class
+    # Several modules patch the same emit: color it only once
+    if getattr(fn, "colored", False):
+        return fn
+
     def new(*args):
         levelno = args[1].levelno
         if levelno >= 50:
@@ -106,10 +110,14 @@ def add_coloring_to_emit_ansi(fn):
             color = "\x1b[35m"  # pink
         else:
             color = "\x1b[0m"  # normal
-        args[1].msg = color + str(args[1].msg) + "\x1b[0m"  # normal
-        # print "after"
-        return fn(*args)
+        msg = args[1].msg
+        args[1].msg = color + str(msg) + "\x1b[0m"  # normal
+        try:
+            return fn(*args)
+        finally:
+            args[1].msg = msg
 
+    new.colored = True
     return new
 
 class XmppLogHandler(logging.Handler):

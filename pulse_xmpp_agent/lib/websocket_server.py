@@ -57,12 +57,18 @@ class LogTailer:
                             try:
                                 await subscriber.send(message)
                             except Exception as e:
-                                logger.error(f"Unexpected error: {e}")
+                                logger.warning(
+                                    "Log viewer unsubscribed from %s, sending failed: %s",
+                                    self.filepath,
+                                    e,
+                                )
                                 self.remove_subscriber(subscriber)
             except FileNotFoundError:
                 await asyncio.sleep(5)
             except Exception as e:
-                logger.error(f"Error in tail_loop for {self.filepath}: {e}")
+                logger.error(
+                    "Failed to follow log file %s, retry in 5 s: %s", self.filepath, e
+                )
                 await asyncio.sleep(5)
 
 class WebSocketHandler:
@@ -74,16 +80,18 @@ class WebSocketHandler:
             async for message in self.websocket:
                 await self.process_message(message)
         except websockets.exceptions.ConnectionClosed as e:
-            logger.error(f"Closed connection: {e.code} - {e.reason}")
+            logger.debug(
+                "Log viewer websocket closed (code %s, reason %s)", e.code, e.reason
+            )
         except Exception as e:
-            logger.error(f"Unexpected error: {e}")
+            logger.error("Log viewer websocket request failed: %s", e)
         finally:
             for tailer in log_tailers.values():
                 tailer.remove_subscriber(self.websocket)
             try:
                 await self.websocket.close()
             except Exception as e:
-                logger.error(f"Error by closing Websocket: {e}")
+                logger.warning("Failed to close the log viewer websocket: %s", e)
 
     async def process_message(self, message):
         try:
@@ -207,7 +215,9 @@ def load_log_tailers_from_args(json_config):
     try:
         config = json.loads(json_config)
     except Exception as e:
-        logger.error("Error when decoding the JSON configuration:", e)
+        logger.error(
+            "Invalid JSON in --log_path, no log file followed from it: %s", e
+        )
         config = {}
     global log_tailers
     log_tailers = {}

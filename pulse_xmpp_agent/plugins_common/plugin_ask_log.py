@@ -14,11 +14,10 @@ import sys
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.0", "NAME": "ask_log", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.1", "NAME": "ask_log", "TYPE": "all"}  # fmt: skip
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logging.getLogger().debug("call %s from %s" % (plugin, message["from"]))
     result = {
         "action": "result%s" % action,
         "sessionid": sessionid,

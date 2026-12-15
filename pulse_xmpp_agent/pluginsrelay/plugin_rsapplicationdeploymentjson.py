@@ -9,16 +9,10 @@ from lib.utils import file_get_contents
 import logging
 
 logger = logging.getLogger()
-DEBUGPULSEPLUGIN = 25
-plugin = { "VERSION": "2.5", "NAME": "rsapplicationdeploymentjson", "TYPE": "relayserver" }  # fmt: skip
+plugin = { "VERSION": "2.6", "NAME": "rsapplicationdeploymentjson", "TYPE": "relayserver" }  # fmt: skip
 
 
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logging.log(
-        DEBUGPULSEPLUGIN,
-        "plugin %s on %s %s from %s"
-        % (plugin, objectxmpp.config.agenttype, message["to"], message["from"]),
-    )
     datasend = {
         "action": action,
         "sessionid": sessionid,
@@ -27,19 +21,20 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         "base64": False,
     }
 
-    logging.getLogger().debug("#################RELAY SERVER#####################")
-    logging.getLogger().debug(
-        "##############ask for package %s ##############" % (data["deploy"])
+    logger.debug(
+        "Deployment %s asks the descriptor of dependency %s",
+        sessionid,
+        data["deploy"],
     )
     try:
         descriptor = managepackage.managepackage.getdescriptorpackageuuid(
             data["deploy"]
         )
-    except Exception as e:
-        logging.getLogger().error(str(e))
-        logging.getLogger().error(
-            "plugin rsapplicationdeploymentjson Error, package [%s] uuid descriptor missing"
-            % data["deploy"]
+    except Exception:
+        logger.exception(
+            "Failed to load the descriptor of dependency %s for deployment %s",
+            data["deploy"],
+            sessionid,
         )
         descriptor = None
     if descriptor is not None:
@@ -92,6 +87,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             mto=message["from"], mbody=json.dumps(datasend), mtype="chat"
         )
     else:
+        logger.error(
+            "Dependency %s of deployment %s is missing on this relay",
+            data["deploy"],
+            sessionid,
+        )
         datasend["action"] = "applicationdeploymentjson"
         datasend["data"] = {"descriptor": "error package missing"}
         datasend["data"]["deploy"] = data["deploy"]

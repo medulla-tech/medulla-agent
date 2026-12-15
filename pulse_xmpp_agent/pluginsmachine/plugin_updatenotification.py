@@ -21,7 +21,7 @@ NOTIFICATIONVERSION = "5.6.6"
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "2.0", "NAME": "updatenotification", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "2.1", "NAME": "updatenotification", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 @utils.set_logging_level
@@ -29,9 +29,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
 
     if not sys.platform.startswith("win"):
         return
-    logger.debug("###################################################")
-    logger.debug("call %s from %s" % (plugin, message["from"]))
-    logger.debug("###################################################")
     try:
         check_if_binary_ok()
         # Update if version is lower
@@ -39,9 +36,8 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         if Version(installed_version) < Version(NOTIFICATIONVERSION):
             updatenotification(xmppobject)
             updatenotificationversion(installed_version)
-    except Exception as error_loading:
-        logger.error("An error occured while loading the plugin")
-        logger.error(f"We have the error \n {error_loading}")
+    except Exception:
+        logger.exception("Pulse notification update failed")
         pass
 
 
@@ -72,12 +68,11 @@ def check_if_binary_ok():
                 '/v "DisplayVersion" /t REG_SZ  /d "0.0" /f'
             )
             result = utils.simplecommand(cmd)
-            if result["code"] == 0:
-                logger.debug(
-                    "The Pulse Notification module is ready to be reinstalled."
+            if result["code"] != 0:
+                logger.error(
+                    "Pulse notification registry version could not be reset: %s",
+                    result["result"],
                 )
-            else:
-                logger.debug("We failed to reinitialize the registry entry.")
 
 
 def notificationversion():
@@ -113,8 +108,7 @@ def updatenotificationversion(version):
         result = utils.simplecommand(cmd)
         if result["code"] == 0:
             logger.info(
-                "we successfully updated Pulse notification to version %s"
-                % NOTIFICATIONVERSION
+                "Pulse notification updated to version %s", NOTIFICATIONVERSION
             )
 
         if version == "0.1":
@@ -133,20 +127,20 @@ def updatenotificationversion(version):
 
 
 def updatenotification(xmppobject):
-    logger.info("Updating Pulse Notification to version %s" % NOTIFICATIONVERSION)
+    logger.info("Updating Pulse notification to version %s", NOTIFICATIONVERSION)
     if sys.platform.startswith("win"):
         pulsedir_path = os.path.join(medullaPath(), "bin")
 
         filenames = ["medulla_logo.png"]
         for filename in filenames:
             dl_url = "%s/downloads/win/%s" % (xmppobject.config.update_server, filename)
-            logger.debug("Downloading %s" % dl_url)
+            logger.debug("Downloading Pulse notification file %s", dl_url)
             result, txtmsg = utils.downloadfile(
                 dl_url, os.path.join(pulsedir_path, filename)
             ).downloadurl()
 
-            if result:
-                logger.debug("%s" % txtmsg)
-            else:
+            if not result:
                 # Download error
-                logger.error("%s" % txtmsg)
+                logger.error(
+                    "Pulse notification file %s download failed: %s", filename, txtmsg
+                )

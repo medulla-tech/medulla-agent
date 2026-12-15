@@ -82,7 +82,6 @@ class managepackage:
         else:
             sharedir = os.path.abspath(os.path.realpath(sharedir))
         for x in managepackage.search_list_package():
-            print(x, os.path.join(dirpackage, os.path.basename(x)))
             try:
                 os.symlink(x, os.path.join(dirpackage, os.path.basename(x)))
             except OSError:
@@ -129,11 +128,10 @@ class managepackage:
                     data = json.load(file)
                     return data
             except Exception as e:
-                logger.error(f"We failed to decode the file {filename}")
-                logger.error(f"we encountered the error: {str(e)}")
+                logger.error("Failed to read JSON file %s: %s", filename, e)
                 return None
         else:
-            logger.error(f"The json file {filename} is missing.")
+            logger.error("JSON file %s is missing", filename)
             return None
 
     @staticmethod
@@ -143,7 +141,8 @@ class managepackage:
         for package in managepackage.listpackages():
             if not os.path.isfile(os.path.join(package, "xmppdeploy.json")):
                 logger.error(
-                    f'The {os.path.join(package, "xmppdeploy.json")} file is missing'
+                    "Package folder %s has no xmppdeploy.json descriptor, package search stopped",
+                    package,
                 )
                 return None
 
@@ -165,10 +164,11 @@ class managepackage:
                     return outputJSONFile
             except Exception as e:
                 logger.error(
-                    "Please verify the format of the descriptor for"
-                    "the package %s." % packagename
+                    "Descriptor of package folder %s unusable while searching the descriptor of package %s: %s",
+                    package,
+                    packagename,
+                    e,
                 )
-                logger.error(f"we are encountering the error: {str(e)}")
         return None
 
     @staticmethod
@@ -185,7 +185,8 @@ class managepackage:
         for package in managepackage.listpackages():
             if not os.path.isfile(os.path.join(package, "xmppdeploy.json")):
                 logger.error(
-                    f'The {os.path.join(package, "xmppdeploy.json")} file is missing'
+                    "Package folder %s has no xmppdeploy.json descriptor, package search stopped",
+                    package,
                 )
                 return None
 
@@ -207,10 +208,11 @@ class managepackage:
                     return outputJSONFile["info"]["version"]
             except Exception as e:
                 logger.error(
-                    "Please verify the version for the package %s in the descriptor"
-                    "in the xmppdeploy.json file." % package
+                    "Descriptor of package folder %s unusable while searching the version of package %s: %s",
+                    package,
+                    packagename,
+                    e,
                 )
-                logger.error(f"we are encountering the error: {str(e)}")
         return None
 
     @staticmethod
@@ -225,7 +227,8 @@ class managepackage:
         for package in managepackage.listpackages():
             if not os.path.isfile(os.path.join(package, "xmppdeploy.json")):
                 logger.error(
-                    f'The {os.path.join(package, "xmppdeploy.json")} file is missing'
+                    "Package folder %s has no xmppdeploy.json descriptor, package search stopped",
+                    package,
                 )
                 return None
 
@@ -246,10 +249,11 @@ class managepackage:
                     return package
             except Exception as e:
                 logger.error(
-                    "Please verify the name for the package %s in the descriptor"
-                    "in the xmppdeploy.json file." % package
+                    "Descriptor of package folder %s unusable while searching the folder of package %s: %s",
+                    package,
+                    packagename,
+                    e,
                 )
-                logger.error(f"we are encountering the error: {str(e)}")
         return None
 
     @staticmethod
@@ -265,7 +269,8 @@ class managepackage:
         for package in managepackage.listpackages():
             if not os.path.isfile(os.path.join(package, "xmppdeploy.json")):
                 logger.error(
-                    f'The {os.path.join(package, "xmppdeploy.json")} file is missing'
+                    "Package folder %s has no xmppdeploy.json descriptor, package search stopped",
+                    package,
                 )
                 return None
 
@@ -276,9 +281,13 @@ class managepackage:
                 if "id" in outputJSONFile and outputJSONFile["id"] == uuidpackage:
                     return package
             except Exception as e:
-                logger.error(f"The conf.json for the package {package} is missing")
-                logger.error(f"we are encountering the error: {str(e)}")
-        logger.error(f"We did not find the package {uuidpackage}")
+                logger.error(
+                    "File conf.json of package folder %s unusable while searching package %s: %s",
+                    package,
+                    uuidpackage,
+                    e,
+                )
+        logger.error("Package %s not found in the package folder", uuidpackage)
         return None
 
     @staticmethod
@@ -295,13 +304,15 @@ class managepackage:
         for package in managepackage.listpackages():
             if not os.path.isfile(os.path.join(package, "xmppdeploy.json")):
                 logger.error(
-                    f'The {os.path.join(package, "xmppdeploy.json")} file is missing'
+                    "Package folder %s has no xmppdeploy.json descriptor, package search stopped",
+                    package,
                 )
                 return None
 
             if not os.path.isfile(os.path.join(package, "conf.json")):
                 logger.error(
-                    f'The file {os.path.join(package, "conf.json")} is missing. It cannot work witout it.'
+                    "Package folder %s has no conf.json file, package search stopped",
+                    package,
                 )
                 return None
 
@@ -317,10 +328,13 @@ class managepackage:
                     return outputJSONFile["version"]
             except Exception as e:
                 logger.error(
-                    f"package {packageuuid} verify format descriptor conf.json [{str(e)}]"
+                    "File conf.json of package folder %s unusable while searching the version of package %s: %s",
+                    package,
+                    packageuuid,
+                    e,
                 )
         logger.error(
-            "package %s verify version" "in descriptor conf.json [%s]" % (packageuuid)
+            "Version of package %s not found in the package folder", packageuuid
         )
         return None
 
@@ -335,7 +349,11 @@ class managepackage:
             outputJSONFile = managepackage.loadjsonfile(pathpackage)
             return outputJSONFile["info"]["name"]
         else:
-            logger.error(f"The file {pathpackage} is missing")
+            logger.error(
+                "Name of package %s not found: descriptor %s is missing",
+                uuidpackage,
+                pathpackage,
+            )
         return None
 
     @staticmethod
@@ -350,11 +368,15 @@ class managepackage:
                 return managepackage.loadjsonfile(jsonfile)
             except Exception as error_loading:
                 logger.error(
-                    f"Failed to load package descriptor {jsonfile}: {str(error_loading)}"
+                    "Failed to load package descriptor %s: %s", jsonfile, error_loading
                 )
                 return None
         else:
-            logger.error(f"The file {jsonfile} is missing")
+            logger.error(
+                "Descriptor of package %s not found: file %s is missing",
+                packageuuid,
+                jsonfile,
+            )
         return None
 
     @staticmethod

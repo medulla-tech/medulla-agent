@@ -12,13 +12,10 @@ import sys
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "2.2", "NAME": "asynchroremoteQA", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "2.3", "NAME": "asynchroremoteQA", "TYPE": "all"}  # fmt: skip
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logger.info("###################################################")
-    logger.info(f'call {plugin} from {message["from"]}')
-    logger.info("###################################################")
     result = {
         "action": f"result{action}",
         "sessionid": sessionid,
@@ -27,6 +24,11 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
         "base64": False,
     }
     try:
+        logger.info(
+            "Running a quick action custom command requested by %s, session %s",
+            message["from"],
+            sessionid,
+        )
         resultcmd = utils.shellcommandtimeout(
             utils.encode_strconsole(data["data"]["customcmd"]), 15
         ).run()
@@ -50,9 +52,8 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
             mto=message["from"], mbody=json.dumps(result), mtype="chat"
         )
 
-    except Exception as e:
-        logger.error(str(e))
-        logger.error("\n%s" % (traceback.format_exc()))
+    except Exception:
+        logger.exception("Quick action custom command failed")
         dataerreur["ret"] = -255
         dataerreur["data"]["msg"] = "Erreur commande\n %s" % data["data"]["customcmd"]
         objectxmpp.send_message(

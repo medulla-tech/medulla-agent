@@ -6,15 +6,12 @@ import logging
 import json
 from lib.utils import set_logging_level
 
-plugin = {"VERSION": "0.1", "NAME": "diskmastering", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "0.2", "NAME": "diskmastering", "TYPE": "relayserver"}  # fmt: skip
 
 logger = logging.getLogger()
 
 
 @set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    logging.getLogger().debug("###################################################")
-    logging.getLogger().debug("call %s from %s session id %s" % (plugin, message["from"], sessionid))
-    logging.getLogger().debug("###################################################")
-
     # To complete : for later uses
+    pass

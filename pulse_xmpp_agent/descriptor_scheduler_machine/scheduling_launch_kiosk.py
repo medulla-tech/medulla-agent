@@ -17,16 +17,12 @@ from lib.agentconffile import directoryconffile
 import configparser
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.7", "NAME": "scheduling_launch_kiosk", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
+plugin = {"VERSION": "1.8", "NAME": "scheduling_launch_kiosk", "TYPE": "machine", "SCHEDULED": True}  # fmt: skip
 
 SCHEDULE = {"schedule": "*/5 * * * *", "nb": -1}  # fmt: skip
 
 
 def schedule_main(objectxmpp):
-    logger.debug("###################################################")
-    logger.debug("call %s ", plugin)
-    logger.debug("###################################################")
-
     cleanup_old_kiosk()
 
     # Read the configuration on the first call
@@ -35,21 +31,22 @@ def schedule_main(objectxmpp):
         read_config_plugin_agent(objectxmpp)
 
     # Check if enable_kiosk is set to True in the configuration
-    if not getattr(objectxmpp, "enable_kiosk", False):
-        logger.debug("Kiosk is enabled in configuration.")
-        return
-
-    logger.debug("Kiosk is enabled in configuration.")
-
     system = platform.system().lower()
-    if system == "windows":
-        launch_kiosk_windows()
+    if not getattr(objectxmpp, "enable_kiosk", False):
+        reason = "it is disabled in the configuration"
+    elif system == "windows":
+        reason = launch_kiosk_windows()
     elif system == "linux":
-        launch_kiosk_linux()
+        reason = launch_kiosk_linux()
     elif system == "darwin":
-        launch_kiosk_macos()
+        reason = launch_kiosk_macos()
     else:
-        logger.debug("scheduling_launch_kiosk: unsupported platform '%s'.", system)
+        reason = "platform %s is not supported" % system
+
+    # Written when the reason changes, not on every run
+    if reason and reason != getattr(objectxmpp, "kiosk_not_started_reason", None):
+        logger.debug("Kiosk not started, %s", reason)
+    objectxmpp.kiosk_not_started_reason = reason
 
 
 def launch_kiosk_windows():
@@ -64,29 +61,28 @@ def launch_kiosk_windows():
             # Check if the process is still active
             p = psutil.Process(pid)
             if p.is_running() and p.status() != psutil.STATUS_ZOMBIE:
-                logger.debug("Kiosk is already running. PID: %d", pid)
                 return
         except psutil.NoSuchProcess:
-            logger.warning(
-                f"Kiosk process with PID {pid} not found. Removing PID file."
+            logger.debug(
+                "Kiosk process is gone, removing its PID file, PID %s", pid
             )
             os.remove(pid_file)
 
     session_id = get_session_id()
     if not session_id:
-        logger.error("Cannot retrieve session ID. Kiosk will not be started.")
-        return
+        return "no user session is open"
 
     # Command to launch Kiosk if the process is not active
     command = f"""C:\\progra~1\\Medulla\\bin\\paexec.exe -accepteula -s -i {session_id} -d "C:\\Program Files\\Python3\\pythonw.exe" -m kiosk_interface"""
 
-    logger.debug(f"Starting Kiosk. Command: {command}")
     process = subprocess.Popen(command, shell=True)
 
     # Create the PID file with the PID of the new process
     with open(pid_file, "w") as f:
         f.write(str(process.pid))
-    logger.debug("Kiosk started successfully with PID: %d", process.pid)
+    logger.info(
+        "Kiosk started in the user session %s, PID %d", session_id, process.pid
+    )
 
 
 def launch_kiosk_linux():
@@ -103,13 +99,11 @@ def launch_kiosk_linux():
     # The kiosk writes its own PID to /tmp/kiosk.pid at startup (see
     # kiosk_interface/__main__.py), so we just rely on it here.
     if is_kiosk_running(pid_file):
-        logger.debug("Kiosk is already running.")
         return
 
     session = get_linux_graphical_session()
     if not session:
-        logger.warning("No active graphical session found. Kiosk will not be started.")
-        return
+        return "no graphical user session is open"
 
     user = session["user"]
     uid = session["uid"]
@@ -146,12 +140,6 @@ def launch_kiosk_linux():
         + [sys.executable, "-m", "kiosk_interface"]
     )
 
-    logger.debug(
-        "Starting Kiosk for user '%s' (uid=%s, env=%s).",
-        user,
-        uid,
-        env_vars,
-    )
     try:
         subprocess.Popen(
             command,
@@ -159,9 +147,9 @@ def launch_kiosk_linux():
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        logger.debug("Kiosk launch command sent for user '%s'.", user)
-    except Exception as e:
-        logger.error("Failed to start Kiosk: %s", e)
+        logger.info("Kiosk started in the graphical session of user %s", user)
+    except Exception:
+        logger.exception("Kiosk start for user %s failed", user)
 
 
 def launch_kiosk_macos():
@@ -179,17 +167,15 @@ def launch_kiosk_macos():
     # The kiosk writes its own PID to /tmp/kiosk.pid at startup (see
     # kiosk_interface/__main__.py), so we just rely on it here.
     if is_kiosk_running(pid_file):
-        logger.debug("Kiosk is already running.")
         return
 
     user = get_macos_console_user()
     if not user:
-        logger.warning("No active console user found. Kiosk will not be started.")
-        return
+        return "no user is logged in on the console"
 
     uid = _uid_of(user)
     if not uid:
-        logger.warning("Cannot resolve uid of console user '%s'.", user)
+        logger.warning("Kiosk not started, uid of console user %s is unknown", user)
         return
 
     give_macos_kiosk_log_to(user)
@@ -204,7 +190,6 @@ def launch_kiosk_macos():
         sys.executable, "-m", "kiosk_interface",
     ]
 
-    logger.debug("Starting Kiosk for user '%s' (uid=%s).", user, uid)
     try:
         subprocess.Popen(
             command,
@@ -212,9 +197,9 @@ def launch_kiosk_macos():
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        logger.debug("Kiosk launch command sent for user '%s'.", user)
-    except Exception as e:
-        logger.error("Failed to start Kiosk: %s", e)
+        logger.info("Kiosk started in the graphical session of user %s", user)
+    except Exception:
+        logger.exception("Kiosk start for user %s failed", user)
 
 
 def give_macos_kiosk_log_to(user):
@@ -233,9 +218,14 @@ def give_macos_kiosk_log_to(user):
         account = pwd.getpwnam(user)
         if os.path.exists(logfile) and os.stat(logfile).st_uid != account.pw_uid:
             os.chown(logfile, account.pw_uid, account.pw_gid)
-            logger.debug("Kiosk log file %s handed over to '%s'.", logfile, user)
+            logger.debug("Kiosk log file %s handed over to user %s", logfile, user)
     except Exception as e:
-        logger.debug("Cannot hand the kiosk log file over to '%s': %s", user, e)
+        logger.warning(
+            "Kiosk log file %s could not be handed over to user %s: %s",
+            logfile,
+            user,
+            e,
+        )
 
 
 def get_macos_console_user():
@@ -255,7 +245,7 @@ def get_macos_console_user():
             return None
         return user
     except Exception as e:
-        logger.debug("macOS console user detection failed: %s", e)
+        logger.warning("Kiosk could not detect the macOS console user: %s", e)
         return None
 
 
@@ -278,7 +268,7 @@ def is_kiosk_running(pid_file):
     # Stale PID file: clean it up.
     try:
         os.remove(pid_file)
-        logger.debug("Removed stale PID file: %s", pid_file)
+        logger.debug("Stale kiosk PID file %s removed", pid_file)
     except OSError:
         pass
     return False
@@ -314,7 +304,9 @@ def get_linux_graphical_session():
                         "type": props.get("Type", ""),
                     }
     except Exception as e:
-        logger.debug("loginctl session detection failed: %s", e)
+        logger.debug(
+            "Kiosk could not detect the graphical session with loginctl: %s", e
+        )
 
     # Fallback: parse `who` output, looking for an X display in parentheses.
     try:
@@ -336,7 +328,7 @@ def get_linux_graphical_session():
                     "type": "x11",
                 }
     except Exception as e:
-        logger.debug("who session detection failed: %s", e)
+        logger.debug("Kiosk could not detect the graphical session with who: %s", e)
 
     return None
 
@@ -421,12 +413,13 @@ def _uid_of(username):
 
 def read_config_plugin_agent(objectxmpp):
     configfilename = os.path.join(directoryconffile(), f'{plugin["NAME"]}.ini')
-    logger.debug(f"Reading configuration file: {configfilename}")
 
     # Create the config file if it does not exist
     if not os.path.isfile(configfilename):
-        logger.warning(f"No configuration file found: {configfilename}")
-        logger.warning("Automatically creating the missing configuration file.")
+        logger.warning(
+            "Kiosk launcher configuration file %s is missing, creating it",
+            configfilename,
+        )
         file_put_contents(
             configfilename,
             "[scheduling_launch_kiosk]\n"
@@ -443,13 +436,15 @@ def read_config_plugin_agent(objectxmpp):
         objectxmpp.enable_kiosk = Config.getboolean(
             "scheduling_launch_kiosk", "enable_kiosk"
         )
-    except (configparser.NoOptionError, configparser.NoSectionError, ValueError):
-        objectxmpp.enable_kiosk = (
-            True  # Default to True if the setting is missing or invalid
-        )
+    except (configparser.NoOptionError, configparser.NoSectionError):
+        objectxmpp.enable_kiosk = True
+    except ValueError:
         logger.warning(
-            "The 'enable_kiosk' option is missing or invalid. Defaulting to True."
+            "Invalid value %s for option enable_kiosk in %s, kiosk considered enabled",
+            Config.get("scheduling_launch_kiosk", "enable_kiosk", raw=True),
+            configfilename,
         )
+        objectxmpp.enable_kiosk = True
 
 
 def get_session_id():
@@ -458,13 +453,11 @@ def get_session_id():
         if len(re.get("result", [])) >= 2:
             userdata = [x.strip("> ") for x in re["result"][1].split(" ") if x != ""]
             user_id = userdata[2]
-            logger.debug(f"Session ID: {user_id}")
             return user_id
         else:
-            logger.warning("No active user session found.")
             return None
-    except Exception as e:
-        logger.error(f"Failed to retrieve session ID: {e}")
+    except Exception:
+        logger.exception("Kiosk not started, the user session could not be read")
         return None
 
 
@@ -479,17 +472,20 @@ def cleanup_old_kiosk():
             with open(old_pid_file, "r") as f:
                 pid = int(f.read().strip())
             psutil.Process(pid).terminate()
-            logger.debug(f"Old Kiosk process with PID {pid} terminated.")
+            logger.debug("Old kiosk process terminated, PID %s", pid)
         except (psutil.NoSuchProcess, ValueError):
-            logger.debug("No old Kiosk process found to terminate.")
+            pass
         finally:
             os.remove(old_pid_file)
-            logger.debug("old kiosk.pid file deleted.")
 
     # Remove the old starter script if there is
     if os.path.exists(startup_script):
         try:
             os.remove(startup_script)
-            logger.debug(f"Old startup script '{startup_script}' successfully deleted.")
+            logger.debug("Old kiosk startup script %s deleted", startup_script)
         except Exception as e:
-            logger.error(f"Failed to delete old startup script '{startup_script}': {e}")
+            logger.error(
+                "Old kiosk startup script %s could not be deleted: %s",
+                startup_script,
+                e,
+            )
