@@ -182,6 +182,7 @@ setup_agent() {
         case "$DISTRO" in
             almalinux)
                 groupadd -r pulseuser 2>/dev/null || true
+                ln -s /usr/bin/bash /bin/rbash
                 useradd -r -m -d /home/pulseuser -s /bin/rbash -g pulseuser pulseuser
                 ;;
             *)
