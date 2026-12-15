@@ -47,7 +47,7 @@ AGENT_PLUGINS_FILENAME="pulse-machine-plugins-${AGENT_VERSION}.tar.gz"
 KIOSK_FILENAME="kiosk-interface-${KIOSK_VERSION}.tar.gz"
 PYTHON64_FILENAME="python-3.14.10-amd64.exe"
 PYTHON_VERSION="3.14.10"
-LIBCURL_DL_FILENAME="libcurl4-8.0.1-1.tar.xz"
+LIBCURL_DL_FILENAME="libcurl4-8.24.0-1-x86_64.tar.xz"
 LIBCURL_FILENAME="cygcurl-4.dll"
 PY_MODULES_64_FILENAMES="python_dateutil-4.0.0-py3-none-any.whl \
 pynacl-1.6.2-cp38-abi3-win_amd64.whl \
