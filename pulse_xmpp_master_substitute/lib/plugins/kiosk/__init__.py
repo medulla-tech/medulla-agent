@@ -356,10 +356,38 @@ def _uninstall_has_content(descriptor, platform):
 
 
 def _version_key(version):
-    return [
+    key = [
         (0, int(part)) if part.isdigit() else (1, part)
         for part in re.split(r"[.\-_+ ]", str(version or ""))
     ]
+    # 1.12.37 and 1.12.37.0 are the same version
+    while key and key[-1] == (0, 0):
+        key.pop()
+    return key
+
+
+def _installed_software(found, version):
+    """
+    Software of the inventory that makes a package installed, None without one.
+
+    It holds the version of the package, or has the closest name to the one of
+    the package and is at least as recent: software updating itself goes past
+    the version of its package.
+    """
+    for software in found:
+        if (version or "") in (software["version"] or ""):
+            return software
+    if not found:
+        return None
+    closest = min(len(software["software"]) for software in found)
+    for software in found:
+        if (
+            len(software["software"]) == closest
+            and software["version"]
+            and _version_key(software["version"]) >= _version_key(version)
+        ):
+            return software
+    return None
 
 
 def get_packages_for_machine(machine):
@@ -405,11 +433,12 @@ def get_packages_for_machine(machine):
             machine.get("uuid_inventorymachine"),
             {
                 "software": pkg["software"] or "",
-                "version_software": pkg["version_software"] or "",
+                "version_software": "",
                 "vendor": pkg["vendor"] or "",
             },
         )
-        installed = bool(found)
+        software = _installed_software(found, pkg["version_software"])
+        installed = software is not None
 
         if not installed:
             actions = ["Install"]
@@ -419,7 +448,7 @@ def get_packages_for_machine(machine):
                 actions.append("Launch")
             if uninstall:
                 actions.append("Delete")
-            if update and _version_key(found[0]["version"]) < _version_key(
+            if update and _version_key(software["version"]) < _version_key(
                 pkg["version_software"]
             ):
                 actions.append("Update")
