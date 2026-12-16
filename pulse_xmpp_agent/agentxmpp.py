@@ -2802,12 +2802,43 @@ class MUCBot(ClientXMPP):
                 break
             time.sleep(2)
         logger.info("Reconfiguration of agent %s ended", self.boundjid.user)
+        self.reload_alternatifconnection()
 
         if force_full_registration:
             self.force_full_registration()
 
         if restartbot:
             self.restartBot()
+
+    def reload_alternatifconnection(self):
+        """
+        Reload the relay list from cluster.ini once the configuration phase has written it.
+
+        The agent keeps the relay list it read at start in memory. At the next reconnection,
+        handle_disconnected() picks the relay from this list and writes it back to
+        agentconf.ini and cluster.ini. Without this reload, the restartBot() that follows a
+        reconfiguration overwrites the new configuration with the previous one (relay,
+        server, Guacamole URL), and the machine keeps it until the agent restarts.
+        """
+        if self.config.agenttype in ["relayserver"]:
+            return
+        new_list = read_alternatifconnection()
+        if not new_list:
+            logger.warning(
+                "No valid relay list in %s after the reconfiguration, the previous one is kept",
+                conffilename("cluster"),
+            )
+            return
+        if isinstance(self.alternatifconnection, dict):
+            # same object as the one the agent loop hands to the next agent process
+            self.alternatifconnection.clear()
+            self.alternatifconnection.update(new_list)
+        else:
+            self.alternatifconnection = new_list
+        logger.info(
+            "Relay list reloaded after the reconfiguration: %s",
+            ", ".join(str(x) for x in new_list.get("listars", [])),
+        )
 
     def checkreconf(self):
         force_reconfiguration = os.path.join(
