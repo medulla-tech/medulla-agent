@@ -576,7 +576,7 @@ def scheduledeployrecoveryjob(self):
                 )
                 continue
             XmppMasterDatabase().update_state_deploy(machine["id"], "WOL 2")
-            hostnamemachine = machine["jidmachine"].split("@")[0][:-4]
+            machine_hostname = machine["jidmachine"].split("@")[0][:-4]
             self._addsetwol(wol_set, machine["macadress"])
 
             msglog.append("Second WOL sent to machine %s" % machine_hostname)

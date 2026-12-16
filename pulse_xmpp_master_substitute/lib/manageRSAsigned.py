@@ -156,7 +156,7 @@ class MsgsignedRSA:
         sauve key in string
         """
         self.allkey = RSA.generate(2048)
-        self.bpublickey = self.allkey.export_key("OpenSSH")
+        self.bpublickey = self.allkey.public_key().export_key("OpenSSH")
         self.bprivatekey = self.allkey.export_key("PEM")
 
         ## writte fichier public et private

@@ -29,6 +29,7 @@ from modulefinder import ModuleFinder
 from multiprocessing import Event, Process, Queue, Value
 from multiprocessing.managers import SyncManager
 from optparse import OptionParser
+from queue import Full
 from zipfile import *
 
 import psutil
@@ -2095,7 +2096,7 @@ class MUCBot(ClientXMPP):
         return q.qsize()
 
     def sizeoutARS(self):
-        return self.__sizeout(self.qoutARS)
+        return self.__sizeout(self.queueout)
 
     def __getout(self, timeq, q):
         try:
@@ -2105,7 +2106,7 @@ class MUCBot(ClientXMPP):
         return valeur
 
     def getoutARS(self, timeq=10):
-        return self.__getout(timeq, self.qoutARS)
+        return self.__getout(timeq, self.queueout)
 
     def gestioneventconsole(self, event, q):
         try:
@@ -2435,20 +2436,12 @@ class MUCBot(ClientXMPP):
                 mto, json.dumps(mbody), msubject, mtype, mhtml, mfrom, mnick
             )
         else:
-            if self.config.agenttype in ["relayserver"]:
-                q = self.qoutARS
-            else:
-                q = self.qoutAM
-            if q.full():
-                while not q.empty():
-                    q.get()
-            else:
-                try:
-                    q.put(json.dumps(mbody), True, 10)
-                except Exception:
-                    logger.error(
-                        "Message for the console lost, its queue did not accept it within 10 s"
-                    )
+            try:
+                self.queueout.put(json.dumps(mbody), True, 10)
+            except Full:
+                logger.error(
+                    "Message for the console lost, its queue did not accept it within 10 s"
+                )
 
     def logtopulse(self, text, type="noset", sessionname="", priority=0, who=""):
         if who == "":

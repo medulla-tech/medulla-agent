@@ -768,7 +768,7 @@ class MscDatabase(DatabaseHelper):
         return result
 
     def deployxmppscheduler(self, login, min, max, filt):
-        datenow = datetime.datetime.now()
+        params = {"datenow": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
         sqlselect = """
             SELECT
                 COUNT(*) as nbmachine,
@@ -799,54 +799,42 @@ class MscDatabase(DatabaseHelper):
                     INNER JOIN
                 phase ON commands_on_host.id = phase.fk_commands_on_host
             WHERE
-            commands.start_date > '%s'
+            commands.start_date > :datenow
             AND
-            """ % datenow.strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
+            """
         sqlfilter = """
             phase.name = 'execute'
                 AND
                     phase.state = 'ready'"""
 
         if login:
-            sqlfilter = (
-                sqlfilter
-                + """
+            sqlfilter += """
             AND
-                commands.creator = '%s'"""
-                % login
-            )
+                commands.creator = :login"""
+            params["login"] = login
 
         if filt:
-            sqlfilter = (
-                sqlfilter
-                + """
+            sqlfilter += """
             AND
-            (commands.title like %%%s%%
+            (commands.title like :filter
             OR
-            commands.creator like %%%s%%
+            commands.creator like :filter
             OR
-            commands.start_date like %%%s%%)"""
-                % (filt, filt, filt)
-            )
-
-        reqsql = sqlselect + sqlfilter
+            commands.start_date like :filter)"""
+            params["filter"] = "%%%s%%" % filt
 
         sqllimit = ""
-        if min and max:
+        if max:
             sqllimit = """
-                LIMIT %d
-                OFFSET %d""" % (
-                int(max) - int(min),
-                int(min),
-            )
-            reqsql = reqsql + sqllimit
+                LIMIT :limit
+                OFFSET :offset"""
+            params["limit"] = int(max) - int(min)
+            params["offset"] = int(min)
 
         sqlgroupby = """
             GROUP BY titledeploy"""
 
-        reqsql = reqsql + sqlgroupby + ";"
+        reqsql = sqlselect + sqlfilter + sqlgroupby + sqllimit + ";"
 
         # print reqsql
 
@@ -868,15 +856,13 @@ class MscDatabase(DatabaseHelper):
                         INNER JOIN
                     phase ON commands_on_host.id = phase.fk_commands_on_host
                 WHERE
-                    commands.start_date > '%s'
+                    commands.start_date > :datenow
             AND
-            """ % datenow.strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
-        reqsql1 = sqlselect + sqlfilter + sqllimit + sqlgroupby + ") as tmp;"
+            """
+        reqsql1 = sqlselect + sqlfilter + sqlgroupby + ") as tmp;"
         result = {}
-        resulta = self.session.execute(reqsql)
-        resultb = self.session.execute(reqsql1)
+        resulta = self.session.execute(text(reqsql), params)
+        resultb = self.session.execute(text(reqsql1), params)
         sizereq = [x for x in resultb][0][0]
         result["lentotal"] = sizereq
         result["min"] = int(min)
