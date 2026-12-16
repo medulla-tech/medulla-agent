@@ -31,6 +31,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
@@ -372,9 +373,36 @@ def _machine_domain():
     return domain if NAME_REGEX.fullmatch(domain) else None
 
 
+def _dns_record(record, record_type):
+    """
+    Same fields for the records of pycares 4 and pycares 5.
+
+    Args:
+        record: An answer of pycares (pycares 5 puts the fields in record.data).
+        record_type (str): "SRV" or "TXT".
+
+    Returns:
+        SimpleNamespace: priority, weight, host and port for SRV, text for TXT.
+    """
+    data = getattr(record, "data", record)
+    if record_type == "SRV":
+        return SimpleNamespace(
+            priority=data.priority,
+            weight=data.weight,
+            host=getattr(data, "target", None) or getattr(data, "host", ""),
+            port=data.port,
+        )
+    text = getattr(data, "data", None)
+    if text is None:
+        text = getattr(data, "text", "")
+    return SimpleNamespace(text=text)
+
+
 def _dns_query(name, record_type):
     """
     Answers of a DNS query, with pycares (installed with slixmpp).
+
+    pycares 5 resolves in its own thread, pycares 4 needs the select loop.
 
     Args:
         name (str): Name to look for.
@@ -386,13 +414,19 @@ def _dns_query(name, record_type):
     import pycares
 
     channel = pycares.Channel(timeout=DNS_TIMEOUT, tries=2)
+    query_type = getattr(pycares, "QUERY_TYPE_" + record_type)
     answers = []
 
     def done(result, error):
         if error is None and result:
-            answers.extend(result)
+            answers.extend(getattr(result, "answer", result))
 
-    channel.query(name, getattr(pycares, "QUERY_TYPE_" + record_type), done)
+    if not hasattr(channel, "getsock"):
+        channel.query(name, query_type, callback=done)
+        channel.wait(DNS_TIMEOUT * 3)
+        return [_dns_record(record, record_type) for record in answers]
+
+    channel.query(name, query_type, done)
     while True:
         read_fds, write_fds = channel.getsock()
         if not read_fds and not write_fds:
@@ -406,7 +440,7 @@ def _dns_query(name, record_type):
             channel.process_fd(fd, pycares.ARES_SOCKET_BAD)
         for fd in writable:
             channel.process_fd(pycares.ARES_SOCKET_BAD, fd)
-    return answers
+    return [_dns_record(record, record_type) for record in answers]
 
 
 def read_dns_bootstrap():
@@ -426,7 +460,8 @@ def read_dns_bootstrap():
     try:
         services = _dns_query(f"{BOOTSTRAP_DNS_SERVICE}.{domain}", "SRV")
         texts = _dns_query(f"{BOOTSTRAP_DNS_TAG}.{domain}", "TXT") if services else []
-    except (ImportError, OSError) as error:
+    except Exception as error:
+        # The DNS is only one way to find the server: never stop the agent
         logger.error(f"Cannot query the DNS of {domain}: {error}")
         return None
     if not services:

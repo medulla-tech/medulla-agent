@@ -11,6 +11,7 @@ import hashlib
 from optparse import OptionParser
 import os
 import subprocess
+import traceback
 import time
 import json
 import shutil

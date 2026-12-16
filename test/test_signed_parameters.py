@@ -7,9 +7,11 @@ import json
 import os
 import tarfile
 import tempfile
+import sys
 import unittest
 import urllib.error
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest import mock
 
 from cryptography import x509
@@ -24,6 +26,7 @@ from pulse_xmpp_agent.lib.signed_parameters import (
     download_parameters,
     extract_parameters,
     read_bootstrap,
+    _dns_query,
     read_dns_bootstrap,
     read_installer_bootstrap,
     read_registry_bootstrap,
@@ -612,6 +615,82 @@ def txt(text):
     return mock.Mock(text=text)
 
 
+class FakeChannel5:
+    """Channel of pycares 5: keyword callback, own thread, wait()."""
+
+    answers = {}
+
+    def __init__(self, **options):
+        self.pending = []
+
+    def query(self, name, query_type, *, callback):
+        self.pending.append((self.answers.get((name, query_type)), callback))
+
+    def wait(self, timeout=None):
+        for result, callback in self.pending:
+            callback(result, None if result else 4)
+        return True
+
+
+class FakeChannel4(FakeChannel5):
+    """Channel of pycares 4: positional callback and select loop."""
+
+    def query(self, name, query_type, callback):
+        result = self.answers.get((name, query_type))
+        callback(result, None if result else 4)
+
+    def getsock(self):
+        return [], []
+
+
+def fake_pycares(channel):
+    return SimpleNamespace(
+        Channel=channel, QUERY_TYPE_SRV=33, QUERY_TYPE_TXT=16, ARES_SOCKET_BAD=-1
+    )
+
+
+class TestDnsQuery(unittest.TestCase):
+    def query(self, channel, answers, name, record_type):
+        channel.answers = answers
+        with mock.patch.dict(sys.modules, {"pycares": fake_pycares(channel)}):
+            return _dns_query(name, record_type)
+
+    def test_pycares_5_records_are_read(self):
+        answers = {
+            ("_medulla._tcp.client.example", 33): SimpleNamespace(answer=[
+                SimpleNamespace(data=SimpleNamespace(
+                    priority=0, weight=5, port=443, target="medulla.client.example"
+                ))
+            ]),
+            ("_medulla.client.example", 16): SimpleNamespace(answer=[
+                SimpleNamespace(data=SimpleNamespace(data=b"tag=7f3c"))
+            ]),
+        }
+        (service,) = self.query(FakeChannel5, answers, "_medulla._tcp.client.example", "SRV")
+        self.assertEqual(
+            (service.priority, service.weight, service.host, service.port),
+            (0, 5, "medulla.client.example", 443),
+        )
+        (text,) = self.query(FakeChannel5, answers, "_medulla.client.example", "TXT")
+        self.assertEqual(text.text, b"tag=7f3c")
+
+    def test_pycares_4_records_are_read(self):
+        answers = {
+            ("_medulla._tcp.client.example", 33): [
+                SimpleNamespace(priority=0, weight=5, port=8443, host="medulla.client.example")
+            ],
+            ("_medulla.client.example", 16): [SimpleNamespace(text="tag=7f3c")],
+        }
+        (service,) = self.query(FakeChannel4, answers, "_medulla._tcp.client.example", "SRV")
+        self.assertEqual((service.host, service.port), ("medulla.client.example", 8443))
+        (text,) = self.query(FakeChannel4, answers, "_medulla.client.example", "TXT")
+        self.assertEqual(text.text, "tag=7f3c")
+
+    def test_missing_record_gives_nothing(self):
+        for channel in (FakeChannel4, FakeChannel5):
+            self.assertEqual(self.query(channel, {}, "_medulla._tcp.client.example", "SRV"), [])
+
+
 class TestInstallerBootstrap(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -711,6 +790,12 @@ class TestDnsBootstrap(unittest.TestCase):
         with mock.patch("socket.getfqdn", return_value="pc42"):
             self.assertIsNone(read_dns_bootstrap())
         self.assertEqual(self.queries, [])
+
+    def test_dns_error_does_not_stop_the_agent(self):
+        with mock.patch(
+            "pulse_xmpp_agent.lib.signed_parameters._dns_query", side_effect=TypeError("query")
+        ), self.assertLogs(level="ERROR"):
+            self.assertIsNone(read_dns_bootstrap())
 
     def test_missing_dns_library_gives_nothing(self):
         with mock.patch(
