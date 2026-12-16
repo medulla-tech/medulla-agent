@@ -27,7 +27,7 @@ if sys.platform.startswith("win"):
     import win32api
 
 logger = logging.getLogger()
-plugin = {"VERSION": "4.8", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "4.9", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
 
 
 def _xmpplog(objectxmpp, sessionid, text, type="deploy"):
@@ -207,8 +207,7 @@ def runProcess(cmd, shell=False, envoption=os.environ):
 
 @utils.set_logging_level
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
-    returnmessage = dataerreur
-    returnmessage["ret"] = 0
+    returnmessage = dataerreur.copy()
     if objectxmpp.config.agenttype in ["relayserver"]:
         # Make sure reversessh account and keys exist
         msg = []
@@ -253,7 +252,17 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
 
         if message["from"] == "console" or message["from"] == "master@pulse/MASTER":
             if "request" not in data:
-                objectxmpp.send_message_agent("console", dataerreur)
+                logger.error(
+                    "Reverse SSH request %s from %s has no request field",
+                    sessionid,
+                    message["from"],
+                )
+                if message["from"] == "console":
+                    objectxmpp.send_message_agent("console", dataerreur)
+                else:
+                    objectxmpp.send_message_agent(
+                        message["from"], dataerreur, mtype="chat"
+                    )
                 return
             if data["request"] == "askinfo":
                 returnmessage["data"] = data
@@ -278,7 +287,8 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 objectxmpp.send_message_agent(
                     "master@pulse/MASTER", returnmessage, mtype="chat"
                 )
-                objectxmpp.send_message_agent("console", returnmessage)
+                if message["from"] == "console":
+                    objectxmpp.send_message_agent("console", returnmessage)
                 return
         if message["from"].bare == message["to"].bare:
             if "request" not in data:
