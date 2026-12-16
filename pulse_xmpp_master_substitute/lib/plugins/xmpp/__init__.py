@@ -2776,15 +2776,14 @@ class XmppMasterDatabase(DatabaseHelper):
             xmppmaster.cluster_ars ON xmppmaster.cluster_ars.id = xmppmaster.has_cluster_ars.id_cluster"""
 
         if enabled is not None:
-            sql = """%s WHERE
-            `relayserver`.`enabled` = %s
-            AND (`relayserver`.`switchonoff` OR `relayserver`.`mandatory`)""" % (
-                sql,
-                enabled,
-            )
+            sql += """ WHERE
+            `relayserver`.`enabled` = :enabled
+            AND (`relayserver`.`switchonoff` OR `relayserver`.`mandatory`)"""
 
         sql = sql + " GROUP BY xmppmaster.has_cluster_ars.id_cluster;"
-        listars = session.execute(sql)
+        listars = session.execute(
+            text(sql), {"enabled": enabled} if enabled is not None else {}
+        )
         session.commit()
         session.flush()
         cluster = {}
