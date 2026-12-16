@@ -53,7 +53,7 @@ if sys.platform.startswith("linux") or sys.platform.startswith("darwin"):
 elif sys.platform.startswith("win"):
     import win32net
 
-plugin = {"VERSION": "6.6", "NAME": "applicationdeploymentjson", "VERSIONAGENT": "2.0.0", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "6.7", "NAME": "applicationdeploymentjson", "VERSIONAGENT": "2.0.0", "TYPE": "all"}  # fmt: skip
 
 Globaldata = {"port_local": 22}
 logger = logging.getLogger()
@@ -2596,19 +2596,53 @@ def install_key_by_iq(objectxmpp, tomachine, sessionid, fromrelay):
         },
         time_out_install_key,
     )
-    resultiq = json.loads(resultiqstr)
     msglogbool = False
+    if isinstance(resultiqstr, dict):
+        resultiq = resultiqstr
+    elif isinstance(resultiqstr, (str, bytes, bytearray)):
+        try:
+            resultiq = json.loads(resultiqstr)
+        except (ValueError, UnicodeDecodeError):
+            logger.error(
+                "Deployment %s received invalid JSON while installing the key of relay %s on machine %s",
+                sessionid,
+                fromrelay,
+                tomachine,
+            )
+            resultiq = None
+    else:
+        logger.error(
+            "Deployment %s received no valid IQ response while installing the key of relay %s on machine %s",
+            sessionid,
+            fromrelay,
+            tomachine,
+        )
+        resultiq = None
+    if not isinstance(resultiq, dict):
+        logger.error(
+            "Deployment %s could not interpret the key installation response from machine %s",
+            sessionid,
+            tomachine,
+        )
+        resultiq = {}
+        msglogbool = True
     if "ret" in resultiq and resultiq["ret"] != 0:
+        response_data = resultiq.get("data")
+        error_detail = (
+            response_data.get("msg_error", "no error detail")
+            if isinstance(response_data, dict)
+            else "no error detail"
+        )
         logger.error(
             "Deployment %s failed to install the key of relay %s on machine %s: %s",
             sessionid,
             fromrelay,
             tomachine,
-            resultiq.get("data", {}).get("msg_error", "no error detail"),
+            error_detail,
         )
-        if "data" in resultiq and "msg_error" in resultiq["data"]:
+        if isinstance(response_data, dict) and "msg_error" in response_data:
             objectxmpp.xmpplog(
-                "Error on machine %s" % resultiq["data"]["msg_error"],
+                "Error on machine %s" % error_detail,
                 type="deploy",
                 sessionname=sessionid,
                 priority=0,
@@ -2618,12 +2652,19 @@ def install_key_by_iq(objectxmpp, tomachine, sessionid, fromrelay):
                 date=None,
             )
         msglogbool = True
-    if "err" in resultiq:
+    if "err" in resultiq or "error" in resultiq:
         logger.error(
-            "Deployment %s got no answer in %s seconds while installing the key of relay %s on machine %s",
+            "Deployment %s received an IQ error while installing the key of relay %s on machine %s: %s",
             sessionid,
-            time_out_install_key,
             fromrelay,
+            tomachine,
+            resultiq.get("err", resultiq.get("error")),
+        )
+        msglogbool = True
+    elif "ret" not in resultiq and not msglogbool:
+        logger.error(
+            "Deployment %s received a key installation response without a result from machine %s",
+            sessionid,
             tomachine,
         )
         msglogbool = True
@@ -2652,6 +2693,8 @@ def install_key_by_iq(objectxmpp, tomachine, sessionid, fromrelay):
             module="Deployment | Error",
             date=None,
         )
+        return False
+    return True
 
 
 def cleandescriptor(datasend):
