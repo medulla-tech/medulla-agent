@@ -3069,7 +3069,7 @@ def pull_package_transfert_rsync(
                 execrsync = "C:\\\\Windows\\\\SysWOW64\\\\rsync.exe"
             else:
                 execrsync = "C:\\\\Windows\\\\System32\\\\rsync.exe"
-            execscp = '"c:\\progra~1\\OpenSSH\\scp.exe"'
+            execscp = '"%s"' % utils.openssh_tool("scp.exe")
         elif sys.platform.startswith("darwin"):
             path_key_priv = os.path.join("/", "var", "root", ".ssh", "id_rsa")
             localdest = " '%s'" % (managepackage.managepackage.packagedir())
@@ -3085,8 +3085,9 @@ def pull_package_transfert_rsync(
 
         if sys.platform.startswith("win"):
             cmd = (
-                """ "c:\\progra~1\\OpenSSH\\scp.exe"%s -r -C -P%s "-o IdentityFile=%s" "-o UserKnownHostsFile=/dev/null" "-o StrictHostKeyChecking=no" "-o Batchmode=yes" "-o PasswordAuthentication=no" "-o ServerAliveInterval=10" "-o CheckHostIP=no" "-o LogLevel=ERROR" "-o ConnectTimeout=10" """
+                """ "%s"%s -r -C -P%s "-o IdentityFile=%s" "-o UserKnownHostsFile=/dev/null" "-o StrictHostKeyChecking=no" "-o Batchmode=yes" "-o PasswordAuthentication=no" "-o ServerAliveInterval=10" "-o CheckHostIP=no" "-o LogLevel=ERROR" "-o ConnectTimeout=10" """
                 % (
+                    utils.openssh_tool("scp.exe"),
                     scp_limit_rate_ko,
                     objectxmpp.config.reverseserver_ssh_port,
                     path_key_priv,

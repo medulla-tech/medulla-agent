@@ -12,6 +12,7 @@ import zipfile
 import tempfile
 import time
 import shutil
+import subprocess
 from lib import utils
 from lib.agentconffile import medullaPath
 import re
@@ -36,9 +37,27 @@ OPENSSH_MSI = {
     },
 }
 
+# OpenSSH shipped with Windows (Feature on Demand), updated by Windows Update.
+# It is preferred; the Medulla MSI is only installed when it is not available.
+WINDOWS_METHOD = "WindowsCapability"
+SERVER_CAPABILITY = "OpenSSH.Server~~~~0.0.1.0"
+CLIENT_CAPABILITY = "OpenSSH.Client~~~~0.0.1.0"
+WINDOWS_OPENSSH_DIR = os.path.join(
+    os.environ.get("SystemRoot", "C:\\Windows"), "System32", "OpenSSH"
+)
+CAPABILITY_TIMEOUT = 1800
+
+# Windows Installer runs one installation at a time: msiexec returns 1618 while
+# another one (GLPI Agent, TightVNC, Windows Update...) holds its mutex.
+MSI_BUSY = 1618
+MSI_ATTEMPTS = 10
+MSI_RETRY_DELAY = 60
+
+UNINSTALL_KEY = "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Medulla SSH"
+
 logger = logging.getLogger()
 
-plugin = {"VERSION": "2.31", "NAME": "updateopenssh", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
+plugin = {"VERSION": "2.33", "NAME": "updateopenssh", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 programdata_path = os.path.join("C:\\", "ProgramData", "ssh")
 
 
@@ -80,6 +99,16 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         return
     try:
         architecture = native_windows_architecture()
+        method = recorded_install_method()
+        if method == WINDOWS_METHOD and windows_openssh_service():
+            maintain_windows_openssh(xmppobject)
+            return
+        if method not in ("MSI", "MSI-ARM64"):
+            # Not on the Medulla MSI yet: OpenSSH from Windows first
+            status = use_windows_openssh(xmppobject)
+            if status != "unavailable":
+                delete_legacy_firewall_rule()
+                return
         installed_version = checkopensshversion()
         installed = Version(installed_version)
         target = Version(OPENSSHVERSION)
@@ -117,12 +146,231 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
         else:
             configure_ssh(xmppobject, service)
         StartAndFixSshdaemon(service)
-        # Delete firewall rule if exists (in case it was created by a previous version of the plugin)
-        utils.simplecommand(
-            'netsh advfirewall firewall delete rule name="SSH for Medulla"'
-        )
+        delete_legacy_firewall_rule()
     except Exception:
         logger.exception("OpenSSH version check or update failed")
+
+
+def delete_legacy_firewall_rule():
+    # Rule created by older versions of the plugin
+    utils.simplecommand('netsh advfirewall firewall delete rule name="SSH for Medulla"')
+
+
+def recorded_install_method():
+    result = utils.simplecommand('reg query "%s" /v "InstallMethod"' % UNINSTALL_KEY)
+    if result["code"] != 0:
+        return None
+    for line in result["result"]:
+        value = line.split()
+        if len(value) >= 3 and value[0] == "InstallMethod":
+            return value[-1]
+    return None
+
+
+def powershell(script, timeout=120):
+    """Run a PowerShell script; returns (exit code or None on timeout, output)."""
+    command = [
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + script,
+    ]
+    try:
+        process = subprocess.run(
+            command, capture_output=True, timeout=timeout,
+            encoding="utf-8", errors="replace",
+        )
+    except subprocess.TimeoutExpired:
+        return None, "timed out after %s seconds" % timeout
+    return process.returncode, " ".join((process.stdout + process.stderr).split())
+
+
+def windows_capability_state(name):
+    """State of a Windows capability (Installed, NotPresent...), None if unavailable."""
+    code, output = powershell(
+        "(Get-WindowsCapability -Online -Name '%s' -ErrorAction Stop).State" % name,
+        timeout=300,
+    )
+    if code != 0 or not output:
+        logger.debug("Windows capability %s unavailable: %s", name, output)
+        return None
+    return output.split()[-1]
+
+
+def add_windows_capability(name):
+    """Returns (installed, restart_needed, output)."""
+    code, output = powershell(
+        "$r = Add-WindowsCapability -Online -Name '%s' -ErrorAction Stop; "
+        "'RestartNeeded=' + $r.RestartNeeded" % name,
+        timeout=CAPABILITY_TIMEOUT,
+    )
+    return code == 0, "RestartNeeded=True" in output, output
+
+
+def service_binary(service):
+    """Executable of a service, None if the service does not exist."""
+    result = utils.simplecommand("sc.exe qc %s" % service)
+    if result["code"] != 0:
+        return None
+    for line in result["result"]:
+        match = re.match(r"\s*BINARY_PATH_NAME\s*:\s*(.*?)\s*$", line, re.I)
+        if match:
+            return match.group(1).strip('"')
+    return None
+
+
+def windows_openssh_service():
+    """True when the sshd service runs the OpenSSH shipped with Windows."""
+    path = service_binary("sshd")
+    return path is not None and os.path.normcase(path).startswith(
+        os.path.normcase(WINDOWS_OPENSSH_DIR + os.sep)
+    )
+
+
+def windows_openssh_version():
+    code, output = powershell(
+        "(Get-Item '%s').VersionInfo.FileVersion"
+        % os.path.join(WINDOWS_OPENSSH_DIR, "sshd.exe")
+    )
+    return output.split()[0] if code == 0 and output else "0.0"
+
+
+def record_windows_openssh():
+    for name, value in (
+        ("InstallMethod", WINDOWS_METHOD),
+        ("DisplayVersion", windows_openssh_version()),
+        ("DisplayName", "Medulla OpenSSH (Windows)"),
+        ("Publisher", "Microsoft"),
+    ):
+        result = utils.simplecommand(
+            'REG ADD "%s" /v "%s" /t REG_SZ /d "%s" /f' % (UNINSTALL_KEY, name, value)
+        )
+        if result["code"] != 0:
+            logger.error("Could not record OpenSSH %s: %s", name, result["result"])
+
+
+def windows_sshd_binary():
+    return os.path.join(WINDOWS_OPENSSH_DIR, "sshd.exe")
+
+
+def create_windows_sshd_service():
+    """Recreate the sshd service of the Windows OpenSSH.
+
+    Older versions of this plugin deleted any sshd service, including the one of
+    the OpenSSH shipped with Windows: its files stay installed without a service.
+    """
+    result = utils.simplecommand(
+        'sc.exe create sshd binPath= "%s" DisplayName= "OpenSSH SSH Server" start= demand'
+        % windows_sshd_binary()
+    )
+    if result["code"] != 0:
+        logger.error("Could not recreate the sshd service of the Windows OpenSSH: %s", result["result"])
+        return False
+    utils.simplecommand(
+        "sc.exe privs sshd SeAssignPrimaryTokenPrivilege/SeTcbPrivilege/SeBackupPrivilege/SeRestorePrivilege/SeImpersonatePrivilege"
+    )
+    logger.warning("The sshd service of the Windows OpenSSH was missing and has been recreated")
+    return True
+
+
+def use_windows_openssh(xmppobject):
+    """Install or reuse the OpenSSH shipped with Windows.
+
+    Returns "ok", "pending" (keep the current service, retry at the next start)
+    or "unavailable" (use the Medulla MSI instead).
+    """
+    if service_binary("sshd") is not None and not windows_openssh_service():
+        # sshd from an MSI or another product: the capability would conflict with it
+        return "unavailable"
+    state = windows_capability_state(SERVER_CAPABILITY)
+    if state is None:
+        if not windows_openssh_service() and not os.path.isfile(windows_sshd_binary()):
+            logger.info("OpenSSH from Windows is not available on this system")
+            return "unavailable"
+        # sshd from Windows is there even if its capability cannot be queried
+    elif state != "Installed":
+        logger.info("Installing OpenSSH from Windows (%s)", SERVER_CAPABILITY)
+        installed, restart_needed, output = add_windows_capability(SERVER_CAPABILITY)
+        if not installed:
+            logger.warning(
+                "OpenSSH from Windows could not be installed, using the Medulla MSI: %s",
+                output,
+            )
+            return "unavailable"
+        if restart_needed:
+            logger.warning(
+                "OpenSSH from Windows needs a reboot; the current SSH service is kept until then"
+            )
+            return "pending"
+    if windows_capability_state(CLIENT_CAPABILITY) not in ("Installed", None):
+        # ssh, scp and ssh-keygen are used by the agent (reverse SSH, transfers, keys)
+        installed, _, output = add_windows_capability(CLIENT_CAPABILITY)
+        if not installed:
+            logger.warning("OpenSSH client from Windows could not be installed: %s", output)
+    if service_binary("sshd") is None and os.path.isfile(windows_sshd_binary()):
+        create_windows_sshd_service()
+    if not windows_openssh_service():
+        logger.error("OpenSSH from Windows is installed but its sshd service is missing")
+        return "pending"
+    return switch_to_windows_openssh(xmppobject)
+
+
+def windows_sshd_accepts_config():
+    """Check sshd_config with the Windows sshd before switching to it.
+
+    The OpenSSH shipped with older Windows (Windows 10, Server 2019/2022) is older
+    than the Medulla one and may refuse options already written in sshd_config,
+    such as PubkeyAcceptedAlgorithms (OpenSSH 8.5+). The test runs while the
+    legacy sshdaemon still serves, so nothing is interrupted.
+    """
+    result = utils.simplecommand(
+        '"%s" -t -f "%s"'
+        % (windows_sshd_binary(), os.path.join(programdata_path, "sshd_config"))
+    )
+    if result["code"] != 0:
+        logger.warning(
+            "The Windows OpenSSH refuses the current sshd_config, using the Medulla MSI: %s",
+            " ".join("".join(result["result"]).split()),
+        )
+        return False
+    return True
+
+
+def switch_to_windows_openssh(xmppobject):
+    """Replace the legacy sshdaemon by the Windows sshd, going back on failure."""
+    if not prepare_initial_sshd_config(xmppobject):
+        return "pending"
+    if not windows_sshd_accepts_config():
+        return "unavailable"
+    legacy = service_binary("sshdaemon") is not None
+    if legacy and not stop_ssh_service("sshdaemon"):
+        return "pending"
+    utils.simplecommand("sc.exe config sshd start= auto")
+    configure_ssh(xmppobject, "sshd")
+    StartAndFixSshdaemon("sshd")
+    if not check_if_service_is_running("sshd"):
+        logger.error("OpenSSH from Windows did not start; going back to the previous service")
+        utils.simplecommand("sc.exe stop sshd")
+        utils.simplecommand("sc.exe config sshd start= demand")
+        if legacy:
+            start_sshdaemon(service="sshdaemon")
+        return "pending"
+    if legacy and not remove_ssh_service("sshdaemon"):
+        logger.error("The legacy sshdaemon service could not be removed")
+    windows_system = "SysWOW64" if os.path.isdir(
+        os.path.join("C:\\", "Windows", "SysWOW64")
+    ) else "System32"
+    install_openssh_rsync(
+        xmppobject, os.path.join("C:\\", "Windows", "Temp"), windows_system
+    )
+    record_windows_openssh()
+    logger.info("OpenSSH from Windows is now used (sshd)")
+    return "ok"
+
+
+def maintain_windows_openssh(xmppobject):
+    configure_ssh(xmppobject, "sshd")
+    StartAndFixSshdaemon("sshd")
+    if check_if_service_is_running("sshd") and service_binary("sshdaemon") is not None:
+        remove_ssh_service("sshdaemon")
 
 
 def start_sshdaemon(enable_logs=False, service="sshdaemon"):
@@ -406,6 +654,59 @@ def legacy_openssh_directory():
     raise ValueError("sshdaemon does not use the Medulla legacy OpenSSH path")
 
 
+def msi_output(result):
+    """msiexec writes UTF-16: drop the NUL characters left by the console decoding."""
+    return " ".join("".join(result.get("result") or []).replace("\x00", "").split())
+
+
+def windows_installer_busy():
+    """True while another Windows Installer session holds the execution mutex."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenMutexW.restype = ctypes.c_void_p
+    handle = kernel32.OpenMutexW(0x00100000, False, "Global\\_MSIExecute")  # SYNCHRONIZE
+    if handle:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+        return True
+    # 5 = access denied: the mutex exists, so an installation is running
+    return ctypes.get_last_error() == 5
+
+
+def run_msiexec(command, legacy_dir=None):
+    """Run msiexec, waiting for Windows Installer to be free.
+
+    The legacy sshdaemon is stopped right before each attempt and started again
+    after a 1618, so the machine keeps its SSH access while waiting.
+    Returns the last simplecommand result, or None if sshdaemon could not be stopped.
+    """
+    result = {"code": MSI_BUSY, "result": []}
+    for attempt in range(1, MSI_ATTEMPTS + 1):
+        if attempt > 1:
+            time.sleep(MSI_RETRY_DELAY)
+        if windows_installer_busy():
+            logger.warning(
+                "Another Windows Installer session is running, OpenSSH attempt %d/%d postponed",
+                attempt,
+                MSI_ATTEMPTS,
+            )
+            continue
+        if legacy_dir and not stop_ssh_service("sshdaemon"):
+            return None
+        result = utils.simplecommand(command)
+        if result["code"] != MSI_BUSY:
+            return result
+        logger.warning(
+            "Another Windows Installer session is running (1618), OpenSSH attempt %d/%d",
+            attempt,
+            MSI_ATTEMPTS,
+        )
+        if legacy_dir:
+            start_sshdaemon(service="sshdaemon")
+    logger.error(
+        "Windows Installer stayed busy; OpenSSH update postponed to the next agent start"
+    )
+    return result
+
+
 def install_openssh_rsync(xmppobject, windows_tempdir, windows_system):
     nytrio_path = os.path.join(
         os.environ["ProgramFiles(x86)"], "Nytrio", "OpenSSH"
@@ -535,8 +836,6 @@ def updateopenssh(xmppobject, installed_version, architecture):
         if registry["code"] != 0:
             logger.error("Could not mark OpenSSH update as pending: %s", registry["result"])
             return
-    if legacy_dir and not stop_ssh_service("sshdaemon"):
-        return
     if not prepare_initial_sshd_config(xmppobject):
         return
     log_path = os.path.join(install_tempdir, "openssh-install.log")
@@ -546,7 +845,7 @@ def updateopenssh(xmppobject, installed_version, architecture):
             other_product[0],
             uninstall_log,
         )
-        result = utils.simplecommand(command)
+        result = run_msiexec(command)
         if result["code"] == 3010:
             logger.warning("OpenSSH MSI removal requires a reboot; see %s", uninstall_log)
             return "sshd"
@@ -555,24 +854,18 @@ def updateopenssh(xmppobject, installed_version, architecture):
                 "OpenSSH MSI removal failed with code %s; see %s: %s",
                 result["code"],
                 uninstall_log,
-                result["result"],
+                msi_output(result),
             )
             return "sshd"
     if native_product is None:
+        # The MSI creates these services: an existing one would make it fail
         for service in ("sshd", "ssh-agent"):
             if not remove_ssh_service(service):
                 return
-        if legacy_dir:
-            try:
-                if os.path.isdir(legacy_dir):
-                    shutil.rmtree(legacy_dir)
-            except OSError:
-                logger.exception("Could not remove legacy OpenSSH files from %s", legacy_dir)
-                return
-    elif legacy_dir:
-        logger.warning(
-            "Preserving legacy OpenSSH files because the directory may belong to the installed MSI"
-        )
+    if legacy_dir:
+        # The MSI is installed over the legacy files, kept until it succeeds:
+        # if it fails, sshdaemon can still start from them
+        logger.info("Installing the OpenSSH MSI over the legacy files in %s", legacy_dir)
 
     if native_product and native_product[1] == target_msi_version:
         command = 'msiexec.exe /fomus "%s" /qn /norestart /l*v "%s"' % (
@@ -584,7 +877,9 @@ def updateopenssh(xmppobject, installed_version, architecture):
             installer,
             log_path,
         )
-    result = utils.simplecommand(command)
+    result = run_msiexec(command, legacy_dir)
+    if result is None:
+        return
     if result["code"] in (0, 3010):
         registry = utils.simplecommand(
             'REG ADD "hklm\\software\\microsoft\\windows\\currentversion\\uninstall\\Medulla SSH" '
@@ -598,8 +893,10 @@ def updateopenssh(xmppobject, installed_version, architecture):
             "OpenSSH MSI failed with code %s; see %s: %s",
             result["code"],
             log_path,
-            result["result"],
+            msi_output(result),
         )
+        if legacy_dir:
+            start_sshdaemon(service="sshdaemon")
         return
     if legacy_dir and not remove_ssh_service("sshdaemon"):
         return "sshd"
