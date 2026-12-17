@@ -9,7 +9,7 @@ import json
 
 logger = logging.getLogger()
 
-plugin = {"VERSION": "1.0", "NAME": "plugin_askinfo", "TYPE": "submaster"}  # fmt: skip
+plugin = {"VERSION": "1.1", "NAME": "plugin_askinfo", "TYPE": "submaster"}  # fmt: skip
 
 
 def action(xmppobject, action, sessionid, data, message, ret, dataobj):
@@ -84,7 +84,7 @@ def action(xmppobject, action, sessionid, data, message, ret, dataobj):
         if not "sendemettor" in data:
             data["sendemettor"] = True
         if data["sendemettor"] == True:
-            logger.debug("Sending data to emittor %s" % jidmachine)
+            logger.debug("Sending data to emittor %s" % message["from"])
             logger.debug(json.dumps(datasend, indent=4))
             xmppobject.send_message(
                 mto=message["from"], mbody=json.dumps(datasend), mtype="chat"
