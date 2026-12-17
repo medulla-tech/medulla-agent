@@ -7,7 +7,6 @@ from lib import utils
 from lib.utils import convert
 import os
 import sys
-import platform
 import time
 import zlib
 import base64
@@ -30,18 +29,217 @@ import hashlib
 
 logger = logging.getLogger()
 if sys.platform.startswith("win"):
-    from lib import registerwindows
     import winreg
 from slixmpp import jid
 
 ERRORPULSEPLUGIN = 40
 WARNINGPULSEPLUGIN = 30
-plugin = {"VERSION": "5.7", "NAME": "inventory", "TYPE": "machine"}  # fmt: skip
+plugin = {"VERSION": "5.8", "NAME": "inventory", "TYPE": "machine"}  # fmt: skip
+
+# Liste des clés de registre reçue du serveur, conservée entre deux inventaires.
+REGISTRY_KEYS_CACHE = "inventory_registry_keys.json"
+
+
+def split_registry_entry(entry):
+    """
+    Sépare une entrée "HIVE\\chemin\\Valeur|Libellé".
+
+    Returns:
+        tuple (chemin complet sans libellé, nom de la valeur, libellé)
+    """
+    entry = str(entry).strip().strip('"').strip()
+    label = ""
+    if "|" in entry:
+        entry, label = entry.rsplit("|", 1)
+    full_path = entry.strip().strip('"').strip()
+    value_name = full_path.split("\\")[-1]
+    return full_path, value_name, (label.strip() or value_name)
+
+
+def registry_fingerprint(keys, current_user=""):
+    """
+    Empreinte de la liste de clés. Doit rester identique à
+    pulse_xmpp_master_substitute/lib/registry_inventory.py.
+    """
+    canonical = json.dumps(
+        {
+            "keys": [str(k).strip().strip('"').strip() for k in keys],
+            "current_user": (current_user or "").strip(),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _registry_cache_path():
+    return os.path.join(directoryconffile(), REGISTRY_KEYS_CACHE)
+
+
+def _store_registry_keys(conf):
+    """Enregistre la liste reçue du serveur (écriture atomique)."""
+    path = _registry_cache_path()
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(conf, handle, indent=2)
+        os.replace(tmp, path)
+        return True
+    except Exception as exc:
+        logger.error("Unable to save registry keys list in %s: %s", path, exc)
+        return False
+
+
+def _load_cached_registry_keys():
+    path = _registry_cache_path()
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            conf = json.load(handle)
+        if isinstance(conf, dict) and isinstance(conf.get("keys"), list):
+            return conf
+    except Exception as exc:
+        logger.error("Unable to read registry keys list %s: %s", path, exc)
+    return None
+
+
+def _legacy_registry_keys(config):
+    """reg_key_N définies dans inventory.ini (ancienne méthode)."""
+    numbered = []
+    for name, value in vars(config).items():
+        if name.startswith("reg_key_") and name[8:].isdigit() and str(value).strip():
+            numbered.append((int(name[8:]), str(value).strip()))
+    numbered.sort()
+    if hasattr(config, "max_key_index"):
+        try:
+            limit = int(config.max_key_index)
+            numbered = [item for item in numbered if item[0] <= limit]
+        except (TypeError, ValueError):
+            pass
+    return [value for _, value in numbered]
+
+
+def resolve_registry_keys(xmppobject, data):
+    """
+    Liste des clés de registre à collecter, par ordre de priorité :
+    liste envoyée par le serveur dans la demande, liste reçue précédemment
+    (cache), puis reg_key_N de inventory.ini.
+    """
+    pushed = data.get("registry_keys") if isinstance(data, dict) else None
+    if isinstance(pushed, dict) and isinstance(pushed.get("keys"), list):
+        conf = {
+            "keys": [str(k) for k in pushed["keys"] if str(k).strip()],
+            "current_user": str(pushed.get("current_user") or ""),
+            "source": "server",
+        }
+        conf["fingerprint"] = registry_fingerprint(conf["keys"], conf["current_user"])
+        cached = _load_cached_registry_keys()
+        if cached is None or cached.get("fingerprint") != conf["fingerprint"]:
+            _store_registry_keys(conf)
+        return conf
+    cached = _load_cached_registry_keys()
+    if cached is not None:
+        cached["source"] = "cache"
+        cached.setdefault("current_user", "")
+        cached["fingerprint"] = registry_fingerprint(
+            cached["keys"], cached["current_user"]
+        )
+        return cached
+    keys = _legacy_registry_keys(xmppobject.config)
+    current_user = str(getattr(xmppobject.config, "current_user", "") or "")
+    return {
+        "keys": keys,
+        "current_user": current_user,
+        "fingerprint": registry_fingerprint(keys, current_user),
+        "source": "inventory.ini",
+    }
+
+
+def read_registry_value(full_path, current_user=""):
+    """
+    Lit une valeur de registre (vue 64 bits puis vue 32 bits).
+
+    Returns:
+        str valeur, ou None si la valeur est absente ou illisible.
+    """
+    parts = full_path.split("\\")
+    if len(parts) < 2:
+        logger.error("Registry inventory key %s is not a valid path", full_path)
+        return None
+    hive = parts[0].upper()
+    value_name = parts[-1]
+    path = "\\".join(parts[1:-1])
+    if hive in ("HKEY_CURRENT_USER", "HKCU"):
+        if not current_user:
+            logger.warning(
+                "Registry inventory key %s uses HKEY_CURRENT_USER but current_user"
+                " is not configured",
+                full_path,
+            )
+            return None
+        process = subprocess.Popen(
+            [
+                "powershell",
+                "-Command",
+                "$user = Get-LocalUser -Name '"
+                + current_user.replace("'", "''")
+                + "'; $sid = $user.SID; Write-Output $sid",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            shell=True,
+        )
+        output, _ = process.communicate()
+        sid = output.decode("utf-8", errors="replace").strip()
+        hive = "HKEY_USERS"
+        path = sid + "\\" + path
+    hives = {
+        "HKEY_LOCAL_MACHINE": winreg.HKEY_LOCAL_MACHINE,
+        "HKLM": winreg.HKEY_LOCAL_MACHINE,
+        "HKEY_USERS": winreg.HKEY_USERS,
+        "HKU": winreg.HKEY_USERS,
+        "HKEY_CLASSES_ROOT": winreg.HKEY_CLASSES_ROOT,
+        "HKCR": winreg.HKEY_CLASSES_ROOT,
+        "HKEY_CURRENT_CONFIG": winreg.HKEY_CURRENT_CONFIG,
+        "HKCC": winreg.HKEY_CURRENT_CONFIG,
+    }
+    if hive not in hives:
+        logger.error("Registry inventory key %s: unknown hive %s", full_path, hive)
+        return None
+    last_error = None
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            key = winreg.OpenKey(hives[hive], path, 0, winreg.KEY_READ | view)
+            try:
+                value = winreg.QueryValueEx(key, value_name)[0]
+            finally:
+                winreg.CloseKey(key)
+            if isinstance(value, (list, tuple)):
+                return ";".join(str(v) for v in value)
+            if isinstance(value, bytes):
+                return value.hex()
+            return str(value)
+        except OSError as exc:
+            last_error = exc
+    logger.warning(
+        "Registry inventory key %s could not be read: %s", full_path, last_error
+    )
+    return None
 
 
 @utils.set_logging_level
 def action(xmppobject, action, sessionid, data, message, dataerreur):
     strjidagent = str(xmppobject.boundjid.bare)
+    if isinstance(data, dict) and data.get("registry_keys_only"):
+        # Mise à jour de la liste des clés de registre seule : pas d'inventaire.
+        conf = resolve_registry_keys(xmppobject, data)
+        logger.info(
+            "Registry inventory: list of %d key(s) received from %s",
+            len(conf["keys"]),
+            message["from"] if isinstance(message, dict) else "server",
+        )
+        return
     try:
         xmppobject.sub_inventory
     except:
@@ -331,11 +529,6 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             return
     elif sys.platform.startswith("win"):
         try:
-            bitness = platform.architecture()[0]
-            if bitness == "32bit":
-                other_view_flag = winreg.KEY_WOW64_64KEY
-            elif bitness == "64bit":
-                other_view_flag = winreg.KEY_WOW64_32KEY
             # Set the variables
 
             program = os.path.join("c:\\", "progra~1", "GLPI-Agent", "glpi-agent.bat")
@@ -474,102 +667,42 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                         # Registry keys that need to be pushed in an inventory
                         graine = ""
                         listfinger = []
-                        if hasattr(xmppobject.config, "max_key_index"):
-                            result["data"]["reginventory"] = {}
-                            result["data"]["reginventory"]["info"] = {}
-                            result["data"]["reginventory"]["info"]["max_key_index"] = (
-                                int(xmppobject.config.max_key_index)
-                            )
-                            nb_iter = int(xmppobject.config.max_key_index) + 1
-                            # get the value of each key and create the json
-                            # file
-                            for num in range(1, nb_iter):
-                                reg_key_num = "reg_key_" + str(num)
-                                result["data"]["reginventory"][reg_key_num] = {}
-                                registry_key = getattr(xmppobject.config, reg_key_num)
-                                result["data"]["reginventory"][reg_key_num][
-                                    "key"
-                                ] = registry_key
-                                hive = registry_key.split("\\")[0].strip('"')
-                                sub_key = registry_key.split("\\")[-1].strip('"')
-                                path = (
-                                    registry_key.replace(hive + "\\", "")
-                                    .replace("\\" + sub_key, "")
-                                    .strip('"')
+                        regconf = resolve_registry_keys(xmppobject, data)
+                        result["data"]["registry_keys_fingerprint"] = regconf[
+                            "fingerprint"
+                        ]
+                        if regconf["keys"]:
+                            reginventory = {
+                                "info": {
+                                    "max_key_index": len(regconf["keys"]),
+                                    "fingerprint": regconf["fingerprint"],
+                                    "source": regconf.get("source", ""),
+                                }
+                            }
+                            for num, entry in enumerate(regconf["keys"], start=1):
+                                full_path, value_name, label = split_registry_entry(
+                                    entry
                                 )
-                                if hive == "HKEY_CURRENT_USER":
-                                    if hasattr(xmppobject.config, "current_user"):
-                                        # Utilisation de PowerShell pour obtenir le SID de l'utilisateur
-                                        process = subprocess.Popen(
-                                            ["powershell", "-Command",
-                                            "$user = Get-LocalUser -Name '" + xmppobject.config.current_user + "'; "
-                                            "$sid = $user.SID; Write-Output $sid"],
-                                            stdout=subprocess.PIPE,
-                                            stderr=subprocess.STDOUT,
-                                            shell=True,
-                                        )
-                                        output, _ = process.communicate()
-                                        sid = output.decode("utf-8").strip()
-                                        hive = "HKEY_USERS"
-                                        path = sid + "\\" + path
-                                    else:
-                                        logger.warning(
-                                            "Registry inventory key %s uses HKEY_CURRENT_USER but current_user is not configured",
-                                            reg_key_num,
-                                        )
-
-                                logger.debug(
-                                    "Reading registry inventory key %s, hive %s, path %s, value name %s",
-                                    reg_key_num,
-                                    hive,
-                                    path,
-                                    sub_key,
+                                value = read_registry_value(
+                                    full_path, regconf.get("current_user", "")
                                 )
-                                reg_constants = (
-                                    registerwindows.constantregisterwindows()
-                                )
-                                try:
-                                    key = winreg.OpenKey(
-                                        reg_constants.getkey(hive),
-                                        path,
-                                        0,
-                                        winreg.KEY_READ | other_view_flag,
-                                    )
-                                    key_value = winreg.QueryValueEx(key, sub_key)
-                                    result["data"]["reginventory"][reg_key_num][
-                                        "value"
-                                    ] = str(key_value[0])
-                                    listfinger.append(str(key_value[0]))
-                                    winreg.CloseKey(key)
-                                except Exception as e:
-                                    logger.error(
-                                        "Registry inventory key %s, hive %s, path %s, value name %s could not be read: %s",
-                                        reg_key_num,
-                                        hive,
-                                        path,
-                                        sub_key,
-                                        e,
-                                    )
-                                    result["data"]["reginventory"][reg_key_num][
-                                        "value"
-                                    ] = ""
-                                    pass
-                            # generate the json and encode
+                                reginventory["reg_key_%s" % num] = {
+                                    "key": full_path,
+                                    "label": label,
+                                    "value": "" if value is None else value,
+                                }
+                                if value is not None:
+                                    listfinger.append(value)
                             logger.debug(
-                                "Registry inventory collected with %d keys",
-                                nb_iter - 1,
+                                "Registry inventory collected with %d keys (source %s)",
+                                len(regconf["keys"]),
+                                regconf.get("source", ""),
                             )
                             result["data"]["reginventory"] = base64.b64encode(
-                                json.dumps(
-                                    result["data"]["reginventory"],
-                                    indent=4,
-                                    separators=(",", ": "),
-                                )
-                            )
-                            # dans le cas ou il y a des registres, ceux ci seront pris en compte pour le fingerprint.
-                            # on est jamais certain de l'ordre d'un dict. donc
-                            # on peut pas prendre directement celui-ci dans 1
-                            # finger print.
+                                json.dumps(reginventory).encode("utf-8")
+                            ).decode("ascii")
+                            # Les valeurs de registre entrent dans l'empreinte de
+                            # l'inventaire (ordre stable).
                             listfinger.sort()
                             graine = "".join(listfinger)
                         result["data"]["inventory"], boolchange = compact_xml(

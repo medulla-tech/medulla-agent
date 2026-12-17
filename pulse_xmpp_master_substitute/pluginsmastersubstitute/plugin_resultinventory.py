@@ -21,7 +21,12 @@ from lib.glpi_xml_sync.db import connect_db
 from lib.glpi_xml_sync.models import DbConfig, SyncConfig
 from lib.glpi_xml_sync.sync_service import process_record
 from lib.glpi_xml_sync.xml_parser import parse_inventory
-from lib.utils import convert
+from lib.utils import convert, getRandomName
+from lib.registry_inventory import (
+    build_registry_payload,
+    load_server_registry_conf,
+    split_registry_entry,
+)
 import re
 import inspect
 import requests
@@ -35,7 +40,7 @@ import importlib.util
 
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.18", "NAME": "resultinventory", "TYPE": "substitute"}  # fmt: skip
+plugin = {"VERSION": "1.19", "NAME": "resultinventory", "TYPE": "substitute"}  # fmt: skip
 _RUNTIME_IDENTITY_LOGGED = False
 
 
@@ -610,56 +615,121 @@ def action(xmppobject, action, sessionid, data, msg, ret, dataobj):
         )
 
         if reginventory:
-            counter = 0
-            while True:
-                time.sleep(counter)
-                if machine["id"] or counter >= 10:
-                    break
-            logger.debug("Computers ID: %s" % machine["id"])
-            nb_iter = int(reginventory["info"]["max_key_index"]) + 1
-            for num in range(1, nb_iter):
-                reg_key_num = "reg_key_" + str(num)
-                try:
-                    reg_key = reginventory[reg_key_num]["key"].strip('"')
-                    reg_key_value = reginventory[reg_key_num]["value"].strip('"')
-                    key_name = reg_key.split("\\")[-1]
-                    logger.debug("Registry information:")
-                    logger.debug("  reg_key_num: %s" % reg_key_num)
-                    logger.debug("  reg_key: %s" % reg_key)
-                    logger.debug("  reg_key_value: %s" % reg_key_value)
-                    logger.debug("  key_name: %s" % key_name)
-                    registry_id = Glpi().getRegistryCollect(reg_key)
-                    logger.debug("  registry_id: %s" % registry_id)
-                    XmppMasterDatabase().setlogxmpp(
-                        "Inventory Registry information: [machine :  %s][reg_key_num : %s]"
-                        "[reg_key: %s][reg_key_value : %s]"
-                        "[key_name : %s]"
-                        % (msg["from"], reg_key_num, reg_key, reg_key_value, key_name),
-                        "Inventory",
-                        "",
-                        0,
-                        msg["from"],
-                        "",
-                        "",
-                        "QuickAction |Inventory | Inventory requested",
-                        "",
-                        xmppobject.boundjid.bare,
-                        xmppobject.boundjid.bare,
-                    )
-                    if uuidglpi != -1:
-                        Glpi().addRegistryCollectContent(
-                            uuidglpi, registry_id, key_name, reg_key_value
-                        )
-                except Exception as e:
-                    logger.error(
-                        "getting key: %s\n%s" % (str(e), traceback.format_exc())
-                    )
-                    pass
+            save_registry_inventory(xmppobject, msg, machine, uuidglpi, reginventory)
+        check_registry_keys_fingerprint(xmppobject, msg, data)
         # time.sleep(25)
         # restart agent
         # xmppobject.restartAgent(msg['from'])
     except Exception as e:
         logger.error("%s\n%s" % (str(e), traceback.format_exc()))
+
+
+def _registry_entries(reginventory):
+    """
+    Entrées reg_key_N de reginventory, dans l'ordre.
+    Accepte l'ancien format (clé avec |libellé, sans champ label).
+    """
+    entries = []
+    try:
+        count = int(reginventory.get("info", {}).get("max_key_index", 0))
+    except (TypeError, ValueError):
+        count = 0
+    for num in range(1, count + 1):
+        item = reginventory.get("reg_key_%s" % num)
+        if not isinstance(item, dict) or not item.get("key"):
+            continue
+        full_path, value_name, label = split_registry_entry(item["key"])
+        if item.get("label"):
+            label = str(item["label"]).strip()
+        value = "" if item.get("value") is None else str(item["value"]).strip('"')
+        entries.append((full_path, value_name, label, value))
+    return entries
+
+
+def save_registry_inventory(xmppobject, msg, machine, uuidglpi, reginventory):
+    """
+    Enregistre les valeurs de registre remontées par l'agent :
+    - dans GLPI (tables *_collects_registries_contents), ce qui alimente les
+      critères de groupe « Register key » / « Register key value » ;
+    - dans xmppmaster.glpi_register_keys (données Medulla).
+    """
+    if not isinstance(reginventory, dict):
+        return
+    entries = _registry_entries(reginventory)
+    XmppMasterDatabase().setlogxmpp(
+        "Inventory registry: %s key(s) received from machine %s"
+        % (len(entries), msg["from"]),
+        "Inventory",
+        "",
+        0,
+        msg["from"],
+        "",
+        "",
+        "QuickAction | Inventory | Inventory requested",
+        "",
+        xmppobject.boundjid.bare,
+        xmppobject.boundjid.bare,
+    )
+    for full_path, value_name, label, value in entries:
+        try:
+            logger.debug(
+                "Registry inventory %s: %s (%s) = %s",
+                msg["from"],
+                full_path,
+                label,
+                value,
+            )
+            XmppMasterDatabase().create_Glpi_register_keys(
+                machine["id"], value_name[:90], value=value[:90]
+            )
+            if uuidglpi == -1:
+                continue
+            registry_id = Glpi().getRegistryCollect(full_path)
+            if not registry_id:
+                registry_id = Glpi().addRegistryCollect(full_path, label)
+            if not registry_id:
+                logger.warning(
+                    "Registry inventory: no GLPI collect definition for %s, value not"
+                    " stored in GLPI (check [glpi] dbreadonly of the inventory substitute)",
+                    full_path,
+                )
+                continue
+            Glpi().addRegistryCollectContent(uuidglpi, registry_id, value_name, value)
+        except Exception:
+            logger.error(
+                "Registry inventory %s %s\n%s"
+                % (msg["from"], full_path, traceback.format_exc())
+            )
+
+
+def check_registry_keys_fingerprint(xmppobject, msg, data):
+    """
+    Si l'agent indique l'empreinte de sa liste de clés et qu'elle diffère de
+    celle du serveur, lui renvoie la liste (sans relancer d'inventaire).
+    Les agents qui n'envoient pas d'empreinte (anciennes versions) sont ignorés.
+    """
+    if not isinstance(data, dict) or "registry_keys_fingerprint" not in data:
+        return
+    try:
+        conf = load_server_registry_conf(xmppobject.config)
+        if data.get("registry_keys_fingerprint") == conf["fingerprint"]:
+            return
+        body = {
+            "action": "inventory",
+            "sessionid": getRandomName(5, "inventoryregkeys"),
+            "data": build_registry_payload(conf, only_update=True),
+            "ret": 0,
+            "base64": False,
+        }
+        xmppobject.send_message(mto=msg["from"], mbody=json.dumps(body), mtype="chat")
+        logger.info(
+            "Registry inventory: key list (%s keys, source %s) sent to %s",
+            len(conf["keys"]),
+            conf["source"],
+            msg["from"],
+        )
+    except Exception:
+        logger.error("Registry inventory fingerprint\n%s" % traceback.format_exc())
 
 
 def getComputerByMac(mac):

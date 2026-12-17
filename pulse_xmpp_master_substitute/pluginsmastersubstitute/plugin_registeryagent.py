@@ -20,6 +20,7 @@ from lib.plugins.kiosk import send_packages
 from lib.manageRSAsigned import MsgsignedRSA
 from slixmpp import jid
 from lib.utils import getRandomName, call_plugin, name_random
+from lib.registry_inventory import build_registry_payload, load_server_registry_conf
 import re
 import configparser
 import netaddr
@@ -32,7 +33,7 @@ import time
 # import types
 
 logger = logging.getLogger()
-plugin = {"VERSION": "1.60", "NAME": "registeryagent", "TYPE": "substitute"}  # fmt: skip
+plugin = {"VERSION": "1.61", "NAME": "registeryagent", "TYPE": "substitute"}  # fmt: skip
 
 params = {"duration": 300}
 # The parameter named duration is the time after which a configuration request is considered as expired.
@@ -1341,10 +1342,18 @@ def callInstallConfGuacamole(xmppobject, torelayserver, data, showinfobool=True)
 
 def callinventory(xmppobject, to):
     try:
+        datainventory = {"forced": "forced"}
+        try:
+            # Liste des clés de registre à remonter (ignorée par les anciens agents)
+            datainventory.update(
+                build_registry_payload(load_server_registry_conf(xmppobject.config))
+            )
+        except Exception:
+            logger.error("registry keys list not added\n%s" % traceback.format_exc())
         body = {
             "action": "inventory",
             "sessionid": getRandomName(5, "inventory"),
-            "data": {"forced": "forced"},
+            "data": datainventory,
         }
         xmppobject.send_message(mto=to, mbody=json.dumps(body), mtype="chat")
     except Exception:
