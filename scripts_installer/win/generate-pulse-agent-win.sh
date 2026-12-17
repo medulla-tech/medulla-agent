@@ -429,6 +429,9 @@ update_nsi_script() {
         -e "s/@@INVAGENT_FILENAME@@/${INVAGENT_FILENAME}/" \
         -e "s/@@FULL_OR_DL_INVAGENT@@/${FULL_OR_DL_INVAGENT}/" \
         -e "s/@@LAUNCHER_SSH_KEY@@/${LAUNCHER_SSH_KEY}/" \
+        -e "s/@@SSH_PORT@@/${SSH_PORT}/" \
+        -e "s/@@RSYNC_FILENAME@@/${RSYNC_FILENAME}/" \
+        -e "s/@@FULL_OR_DL_RSYNC@@/${FULL_OR_DL_RSYNC}/" \
         -e "s/@@INVENTORY_TAG@@/${INVENTORY_TAG}/" \
         -e "s/@@GENERATED_SIZE@@/${GENERATED_SIZE}/" \
         -e "s/@@CREATE_PROFILE_FILENAME@@/${CREATE_PROFILE_FILENAME}/" \

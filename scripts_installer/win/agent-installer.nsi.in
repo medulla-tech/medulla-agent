@@ -26,6 +26,7 @@ Unicode True
 !define PULSE_PAEXEC_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PAExec"
 !define PULSE_CHERRYPY_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Pulse CherryPy"
 !define OLD_PRODUCT_CHERRYPY_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Medulla CherryPy"
+!define PROGRAMDATA "C:\ProgramData"
 
 ; Variables replaced by the script calling the nsi
 !define PYTHON64_FILENAME "@@PYTHON64_FILENAME@@"
@@ -55,6 +56,7 @@ Unicode True
 !define LAUNCHER_SSH_KEY "@@LAUNCHER_SSH_KEY@@"
 !define SSH_PORT "@@SSH_PORT@@"
 !define INVENTORY_TAG "@@INVENTORY_TAG@@"
+!define RSYNC_FILENAME "@@RSYNC_FILENAME@@"
 !define GENERATED_SIZE "@@GENERATED_SIZE@@"
 !define RFB_PORT "@@RFB_PORT@@"
 !define CREATE_PROFILE_FILENAME "@@CREATE_PROFILE_FILENAME@@"
@@ -210,7 +212,6 @@ Section "Python" sec_py
   ${EndIf}
 
   ; Install Python
-  InstallPython:
   StrCpy $0 `"$INSTDIR\tmp\$PYTHON_FILENAME" /quiet InstallAllUsers=1 Include_pip=0 Include_tcltk=0 Include_test=0 Include_doc=0 Include_dev=0 Shortcuts=0 AssociateFiles=0 TargetDir="c:\Program Files\Python3"`
   ${LogString} "Running $0"
   nsExec::ExecToLog $0
@@ -358,6 +359,93 @@ SectionEnd
   SectionEnd
 !EndIf
 
+; ####################### Installation of OpenSSH #######################
+Section "OpenSSH Server"
+  SetOutPath "$INSTDIR\tmp"
+  @@FULL_OR_DL_RSYNC@@
+
+  ; Installer is 32-bit; without this, "dism" resolves to the 32-bit
+  ; SysWOW64 copy, which fails on 64-bit Windows.
+  ${DisableX64FSRedirection}
+  StrCpy $0 '"$SYSDIR\dism.exe" /Online /Add-Capability /CapabilityName:OpenSSH.Server~~~~0.0.1.0 /NoRestart'
+  ${LogString} "Running $0"
+  nsExec::ExecToLog $0
+  Pop $1 # return value/error/timeout
+  ${EnableX64FSRedirection}
+  ${Switch} $1
+    ${Case} "0"
+        StrCpy $0 `Return code : $1. OpenSSH Server installed.`
+        ${Break}
+    ${Case} "3010"
+        StrCpy $0 `Return code : $1. OpenSSH Server installed (reboot required).`
+        SetRebootFlag true
+        ${Break}
+    ${Default}
+        StrCpy $0 `Return code : $1. OpenSSH Server install failed. Please check the logs in $INSTDIR\tmp\install.log.`
+        ${Break}
+  ${EndSwitch}
+  ${LogString} $0
+  DetailPrint $0
+
+  ; Start service to generate the config file
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" start sshd'
+  Pop $0
+  
+  ; Configure SSH server
+  ${textreplace::ReplaceInFile} "${PROGRAMDATA}\ssh\sshd_config" "${PROGRAMDATA}\ssh\sshd_config" "#Port 22" "Port ${SSH_PORT}" "/S=1 /C=1 /AO=1" $0
+  ${textreplace::ReplaceInFile} "${PROGRAMDATA}\ssh\sshd_config" "${PROGRAMDATA}\ssh\sshd_config" "#PasswordAuthentication yes" "PasswordAuthentication no" "/S=1 /C=1 /AO=1" $0
+  ${textreplace::ReplaceInFile} "${PROGRAMDATA}\ssh\sshd_config" "${PROGRAMDATA}\ssh\sshd_config" "#SyslogFacility AUTH" "SyslogFacility LOCAL0" "/S=1 /C=1 /AO=1" $0
+  ${textreplace::ReplaceInFile} "${PROGRAMDATA}\ssh\sshd_config" "${PROGRAMDATA}\ssh\sshd_config" "#GatewayPorts no" "GatewayPorts yes" "/S=1 /C=1 /AO=1" $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="OpenSSH-Server-Custom"'
+  !if "${SSH_PORT}" != "22"
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="OpenSSH-Server-Custom" dir=in action=allow protocol=TCP localport=${SSH_PORT}'
+  !endif
+
+  ; Restart service and set it to automatic
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" config sshd start= auto'
+  Pop $0
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" stop sshd'
+  Pop $0
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" start sshd'
+  Pop $0
+
+  ; Also install SSH client
+  ${DisableX64FSRedirection}
+  StrCpy $0 '"$SYSDIR\dism.exe" /Online /Add-Capability /CapabilityName:OpenSSH.Client~~~~0.0.1.0 /NoRestart'
+  ${LogString} "Running $0"
+  nsExec::ExecToLog $0
+  Pop $1 # return value/error/timeout
+  ${EnableX64FSRedirection}
+  ${Switch} $1
+    ${Case} "0"
+        StrCpy $0 `Return code : $1. OpenSSH Server installed.`
+        ${Break}
+    ${Case} "3010"
+        StrCpy $0 `Return code : $1. OpenSSH Server installed (reboot required).`
+        SetRebootFlag true
+        ${Break}
+    ${Default}
+        StrCpy $0 `Return code : $1. OpenSSH Server install failed. Please check the logs in $INSTDIR\tmp\install.log.`
+        ${Break}
+  ${EndSwitch}
+  ${LogString} $0
+  DetailPrint $0
+
+  ; Install of rsync
+  ; Extract rsync
+  ClearErrors
+  ZipDLL::extractall "$INSTDIR\tmp\${RSYNC_FILENAME}" "$INSTDIR\tmp\"
+  ; Copy rsync files to SysWOW64 folder
+  ${DisableX64FSRedirection}
+  CopyFiles /SILENT "$INSTDIR\tmp\rsync\*.*" "$WINDIR\SysWOW64\"
+  ${EnableX64FSRedirection}
+  ; This requires a reboot
+  SetRebootFlag true
+
+  Delete $INSTDIR\tmp\${RSYNC_FILENAME}
+  RMDir /r $INSTDIR\tmp\rsync
+SectionEnd
+
 ; ####################### Installation of Medulla Agent #######################
 Section "!${PRODUCT_NAME}" sec_app
   SetOutPath "$INSTDIR\tmp"
@@ -503,7 +591,6 @@ Section "!${PRODUCT_NAME}" sec_app
   StrCpy $0 `certutil -addstore ca "$INSTDIR\tmp\${CACERTIFICATE}"`
   ${LogString} "Running $0"
   nsExec::ExecToLog $0
-    SectionIn RO
   WriteUninstaller $INSTDIR\uninstall.exe
   ; Add ourselves to Add/remove programs
   ${If} ${RunningX64}
@@ -738,6 +825,8 @@ Section "Uninstall"
   DeleteRegKey HKLM "${KIOSK_INTERFACE_UNINST_KEY}"
   DeleteRegKey HKLM "${MEDULLA_UPDATE_INFO_UNINST_KEY}"
   DeleteRegKey HKLM "${MEDULLA_EXTRACT_DRIVERS_UNINST_KEY}"
+
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="OpenSSH-Server-Custom"'
 
   ; Stop all Medulla services
   Call un.StopMedullaServices
