@@ -1176,32 +1176,36 @@ class XmppMasterDatabase(DatabaseHelper):
 
     @DatabaseHelper._sessionm
     def update_Glpi_register_key(self, session, machines_id, name, value, comment=""):
+        """Met à jour la valeur d'une clé de registre déjà connue pour une machine."""
         try:
-            if name is not None and name != "":
-                result_register_key = (
-                    session.query(Glpi_Register_Keys)
-                    .filter(
-                        or_(
-                            Glpi_Register_Keys.machines_id == machines_id,
-                            Glpi_Register_Keys.name == name,
-                        )
+            if name is None or name == "":
+                return None
+            result_register_key = (
+                session.query(Glpi_Register_Keys)
+                .filter(
+                    and_(
+                        Glpi_Register_Keys.machines_id == machines_id,
+                        Glpi_Register_Keys.name == name,
                     )
-                    .one()
                 )
-                session.commit()
-                session.flush()
-                if result_register_key:
-                    return result_register_key.get_data()
-                else:
-                    logging.getLogger().debug("id registration no exist for update")
-        except NoResultFound:
-            logging.getLogger().error(
-                "update Glpi_Register_Keys  : %s for machine %s is not exist"
-                % (name, machines_id)
+                .first()
             )
+            if result_register_key is None:
+                logging.getLogger().debug(
+                    "update Glpi_Register_Keys: %s for machine %s does not exist"
+                    % (name, machines_id)
+                )
+                return None
+            result_register_key.value = value
+            if comment:
+                result_register_key.comment = comment
+            session.commit()
+            session.flush()
+            return result_register_key.get_data()
         except Exception:
+            session.rollback()
             logging.getLogger().error(
-                "update Glpi_Register_Keys  : %s for machine %s is not exist"
+                "update Glpi_Register_Keys: %s for machine %s failed"
                 % (name, machines_id)
             )
             logging.getLogger().error("sql : %s" % traceback.format_exc())
@@ -1397,7 +1401,7 @@ class XmppMasterDatabase(DatabaseHelper):
                 return ret
             else:
                 # update register_keys
-                logging.getLogger().warning("update register_keys exist")
+                logging.getLogger().debug("update register_keys exist")
                 return self.update_Glpi_register_key(machines_id, name, value, comment)
         return None
 

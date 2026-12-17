@@ -58,6 +58,7 @@ from lib.plugins.utils.database_utils import fromUUID, toUUID, setUUID
 from lib.plugins.utils.database_utils import DbTOA  # pyflakes.ignore
 from packaging.version import Version
 from lib.configuration import confParameter
+from lib.registry_inventory import get_registry_collect_id, add_registry_collect
 from lib.plugins.xmpp import XmppMasterDatabase
 
 mapper_registry = registry()
@@ -5686,84 +5687,63 @@ class Glpi100(DatabaseHelper):
     @DatabaseHelper._sessionm
     def getRegistryCollect(self, session, full_key):
         """
-        Get the registry id where the collect is the defined key
+        Get the registry id where the collect is the defined key.
+        Lecture seule : autorisée même si dbreadonly est actif.
 
-        @param full_key: the registry key in the form hive/path/key
+        @param full_key: the registry key, HIVE then path then value name, separated by backslashes (optional |label)
         @type full_key: str
 
-        @return: id of the registry collect
+        @return: id of the registry collect, False if not found
         @rtype: int
         """
-        if self.config.dbreadonly:
-            self.logger.debug(
-                "Impossible d'exécuter GLPI  en mode lecture seule. getRegistryCollect"
-            )
+        if getattr(self, "registries", None) is None:
             return False
-        # Split into hive / path / key
-        parts = full_key.split("\\")
-        hive = parts[0]
-        key = parts[-1]
-        path = full_key.replace(hive + "\\", "").replace("\\" + key, "")
-        path = "/" + path + "/"
-        # Get registry_id
         try:
-            registry_id = (
-                session.query(Registries)
-                .filter_by(hive=hive, path=path, key=key)
-                .first()
-                .id
-            )
-            if registry_id:
-                return registry_id
-        except:
+            return get_registry_collect_id(session, Registries, full_key) or False
+        except Exception:
+            self.logger.error("getRegistryCollect %s\n%s" % (full_key, traceback.format_exc()))
             return False
 
     @DatabaseHelper._sessionm
-    def addRegistryCollect(self, session, full_key, key_name):
+    def addRegistryCollect(self, session, full_key, key_name=""):
         """
-        Add the registry collect for the defined key
+        Add the registry collect for the defined key (creates the
+        PulseRegistryCollects collect if needed).
 
-        @param full_key: the registry key in the form hive/path/key
+        @param full_key: the registry key, HIVE then path then value name, separated by backslashes (optional |label)
         @type full_key: str
 
         @param key_name: the name to be displayed
         @type key_name: str
 
-        @return: success of the operation
-        @rtype: bool
+        @return: id of the created registry collect, False on failure
+        @rtype: int
         """
         if self.config.dbreadonly:
             self.logger.debug(
-                "Impossible d'exécuter GLPI  en mode lecture seule. addRegistryCollect"
+                "GLPI database is read only (dbreadonly): registry collect %s not created"
+                % full_key
             )
-            return True
-        # Split into hive / path / key
-        parts = full_key.split("\\")
-        hive = parts[0]
-        key = parts[-1]
-        path = full_key.replace(hive + "\\", "").replace("\\" + key, "")
-        path = "/" + path + "/"
-        # Insert in database
-        registry = Registries()
-        registry.name = key_name
-        # Get collects_id
-        try:
-            collects_id = (
-                session.query(Collects)
-                .filter_by(name="PulseRegistryCollects")
-                .first()
-                .id
-            )
-        except:
             return False
-        registry.plugin_fusioninventory_collects_id = collects_id
-        registry.hive = hive
-        registry.path = path
-        registry.key = key
-        session.add(registry)
-        session.commit()
-        session.flush()
-        return True
+        if getattr(self, "registries", None) is None or getattr(self, "collects", None) is None:
+            return False
+        try:
+            return (
+                add_registry_collect(
+                    session,
+                    Collects,
+                    Registries,
+                    self.collects,
+                    self.registries,
+                    full_key,
+                    key_name,
+                )
+                or False
+            )
+        except Exception:
+            session.rollback()
+            self.logger.error("addRegistryCollect %s\n%s" % (full_key, traceback.format_exc()))
+            return False
 
     def getAllOsVersions(self, ctx, filt=""):
         """@return: all os versions defined in the GLPI database"""

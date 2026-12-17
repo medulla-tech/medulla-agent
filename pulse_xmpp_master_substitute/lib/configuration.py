@@ -566,6 +566,10 @@ class confParameter:
                 )
 
         self.max_key_index = len(self.arraykeys)
+        # Utilisateur pour les clés HKEY_CURRENT_USER (voir lib/registry_inventory.py)
+        self.registry_current_user = ""
+        if confiobject.has_option("inventory", "current_user"):
+            self.registry_current_user = confiobject.get("inventory", "current_user")
 
         self.av_false_positive = []
         if confiobject.has_option("antivirus", "av_false_positive"):
