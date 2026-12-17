@@ -11,7 +11,7 @@ import os
 import threading
 from lib.utils import set_logging_level
 
-plugin = {"VERSION": "1.23", "NAME": "guacamole", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "1.24", "NAME": "guacamole", "TYPE": "all"}  # fmt: skip
 
 
 logger = logging.getLogger()
@@ -105,8 +105,24 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
             results = cursor.fetchall()
             hostname = results[0][0]
             if hostname != "localhost":
-                # We won't need a reversessh connection. We can safely quit and
-                # let guacamole connect directly to machine
+                # Connexion directe : pas de tunnel a attendre. On le signale tout de suite
+                # a la console (#785), sinon elle attend tout le delai reversessh_timeout.
+                waitid = data.get("waitid")
+                if waitid:
+                    xmppobject.xmpplog(
+                        "%s %s direct %s" % (TUNNEL_READY, data["cux_type"], hostname),
+                        type="deploy",
+                        sessionname=str(waitid),
+                        priority=-1,
+                        action="xmpplog",
+                        who=xmppobject.boundjid.bare,
+                        how="",
+                        why="",
+                        module="Remote_desktop | Guacamole",
+                        date=None,
+                        fromuser="",
+                        touser="",
+                    )
                 return
             # We need to run a reversessh connection
             sql = f""" SELECT parameter_value FROM guacamole_connection_parameter WHERE connection_id = {data["cux_id"]} AND parameter_name = 'port';"""
