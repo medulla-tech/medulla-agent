@@ -184,7 +184,9 @@ def action(xmppobject, action, sessionid, data, msg, ret, dataobj):
                         if not interface["macnotshortened"]:
                             # on ne s'occupe pas des interface sans macadress
                             continue
-                        if test_mac_address_black_list(
+                        # MAC brute de l'OS : 00-09-0F-AA-00-01 sous Windows (psutil),
+                        # 00:09:0f:aa:00:01 sous Linux -> normalisee avant le test
+                        if is_mac_blacklisted(
                             interface["macnotshortened"],
                             xmppobject.blacklisted_mac_addresses,
                             showinfobool=showinfobool,
@@ -1245,9 +1247,10 @@ def test_mac_address_black_list(macaddress, table_reg_for_match, showinfobool=Tr
     return False
 
 
-def is_mac_blacklisted(macaddress, table_reg_for_match):
+def is_mac_blacklisted(macaddress, table_reg_for_match, showinfobool=False):
     """Teste une MAC courte (00090faa0001) ou longue (00:09:0f:aa:00:01)
-    contre les regexp de blacklisted_mac_addresses (ecrites au format long)."""
+    contre les regexp de blacklisted_mac_addresses (ecrites au format long).
+    Accepte les separateurs ':' et '-' (format Windows) et toute casse."""
     if not macaddress:
         return False
     short = macaddress.lower().replace(":", "").replace("-", "")
@@ -1255,7 +1258,9 @@ def is_mac_blacklisted(macaddress, table_reg_for_match):
         longmac = ":".join(short[i : i + 2] for i in range(0, 12, 2))
     else:
         longmac = macaddress.lower()
-    return test_mac_address_black_list(longmac, table_reg_for_match, showinfobool=False)
+    return test_mac_address_black_list(
+        longmac, table_reg_for_match, showinfobool=showinfobool
+    )
 
 
 def getComputerByMac(mac, showinfobool=True):
