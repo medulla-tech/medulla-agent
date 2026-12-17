@@ -31,10 +31,18 @@ jobs:
         id: start
         run: |
           set -euo pipefail
+          # integration et master livrent l'agent de base et des exécutables
+          # Windows signés (master refuse un build non signé)
+          case "${BRANCH}" in
+            integration|master) WINDOWS=true ;;
+            *) WINDOWS=false ;;
+          esac
           response=$(curl -fsS -u "${KESTRA_USER}:${KESTRA_PASSWORD}" \
             -X POST \
             -F "branch=${BRANCH}" \
             -F "distribution=${DISTRIBUTION}" \
+            -F "base_agent=${WINDOWS}" \
+            -F "sign_base_agent=${WINDOWS}" \
             "${KESTRA_URL}/api/v1/main/executions/${NAMESPACE}/${FLOW}")
           id=$(printf '%s' "${response}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
           echo "id=${id}" >> "${GITHUB_OUTPUT}"
