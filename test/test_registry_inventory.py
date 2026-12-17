@@ -338,5 +338,84 @@ class GlpiCollectDefinitions(unittest.TestCase):
         self.run_case("fusioninventory")
 
 
+class SubstituteFingerprintPolicy(unittest.TestCase):
+    """Quand le substitut renvoie-t-il la liste à l'agent ?"""
+
+    def load(self, server_keys):
+        tree = ast.parse(
+            read_source(
+                os.path.join(
+                    ROOT,
+                    "pulse_xmpp_master_substitute",
+                    "pluginsmastersubstitute",
+                    "plugin_resultinventory.py",
+                )
+            )
+        )
+        func = [
+            n
+            for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name == "check_registry_keys_fingerprint"
+        ]
+        sent = []
+        conf = {
+            "keys": server_keys,
+            "current_user": "",
+            "fingerprint": server.registry_fingerprint(server_keys),
+            "source": "test",
+        }
+        ns = {
+            "load_server_registry_conf": lambda config: conf,
+            "build_registry_payload": server.build_registry_payload,
+            "getRandomName": lambda n, p: p,
+            "json": json,
+            "logger": mock.MagicMock(),
+            "traceback": __import__("traceback"),
+        }
+        exec(compile(ast.Module(body=func, type_ignores=[]), "x", "exec"), ns)
+        xmpp = types.SimpleNamespace(
+            config=None, send_message=lambda **kw: sent.append(json.loads(kw["mbody"]))
+        )
+        return ns["check_registry_keys_fingerprint"], xmpp, sent, conf
+
+    def test_old_agent_without_fingerprint_is_ignored(self):
+        check, xmpp, sent, _ = self.load([LUA])
+        check(xmpp, {"from": "pc@pulse"}, {"forced": "forced"})
+        self.assertEqual(sent, [])
+
+    def test_same_fingerprint_nothing_sent(self):
+        check, xmpp, sent, conf = self.load([LUA])
+        check(xmpp, {"from": "pc@pulse"}, {"registry_keys_fingerprint": conf["fingerprint"]})
+        self.assertEqual(sent, [])
+
+    def test_different_fingerprint_list_sent_without_inventory(self):
+        check, xmpp, sent, _ = self.load([LUA])
+        check(
+            xmpp,
+            {"from": "pc@pulse"},
+            {"registry_keys_fingerprint": "x", "registry_keys_source": "inventory.ini"},
+        )
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["action"], "inventory")
+        self.assertTrue(sent[0]["data"]["registry_keys_only"])
+        self.assertEqual(sent[0]["data"]["registry_keys"]["keys"], [LUA])
+
+    def test_empty_server_list_keeps_local_inventory_ini(self):
+        check, xmpp, sent, _ = self.load([])
+        check(
+            xmpp,
+            {"from": "pc@pulse"},
+            {"registry_keys_fingerprint": "x", "registry_keys_source": "inventory.ini"},
+        )
+        self.assertEqual(sent, [])
+        check(
+            xmpp,
+            {"from": "pc@pulse"},
+            {"registry_keys_fingerprint": "x", "registry_keys_source": "cache"},
+        )
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["data"]["registry_keys"]["keys"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

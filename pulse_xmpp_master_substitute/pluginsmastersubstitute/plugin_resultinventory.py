@@ -624,6 +624,10 @@ def action(xmppobject, action, sessionid, data, msg, ret, dataobj):
         logger.error("%s\n%s" % (str(e), traceback.format_exc()))
 
 
+# Clés sans définition de collecte GLPI déjà signalées (un message par clé)
+_REGISTRY_NO_DEFINITION = set()
+
+
 def _registry_entries(reginventory):
     """
     Entrées reg_key_N de reginventory, dans l'ordre.
@@ -688,11 +692,14 @@ def save_registry_inventory(xmppobject, msg, machine, uuidglpi, reginventory):
             if not registry_id:
                 registry_id = Glpi().addRegistryCollect(full_path, label)
             if not registry_id:
-                logger.warning(
-                    "Registry inventory: no GLPI collect definition for %s, value not"
-                    " stored in GLPI (check [glpi] dbreadonly of the inventory substitute)",
-                    full_path,
-                )
+                if full_path not in _REGISTRY_NO_DEFINITION:
+                    _REGISTRY_NO_DEFINITION.add(full_path)
+                    logger.warning(
+                        "Registry inventory: no GLPI collect definition for %s, values"
+                        " not stored in GLPI (check [glpi] dbreadonly of the inventory"
+                        " substitute); this message is shown once",
+                        full_path,
+                    )
                 continue
             Glpi().addRegistryCollectContent(uuidglpi, registry_id, value_name, value)
         except Exception:
@@ -713,6 +720,13 @@ def check_registry_keys_fingerprint(xmppobject, msg, data):
     try:
         conf = load_server_registry_conf(xmppobject.config)
         if data.get("registry_keys_fingerprint") == conf["fingerprint"]:
+            return
+        if not conf["keys"] and data.get("registry_keys_source") not in (
+            "server",
+            "cache",
+        ):
+            # Aucune liste sur le serveur : on ne vide pas la liste locale
+            # (inventory.ini) d'un agent qui n'a jamais reçu celle du serveur.
             return
         body = {
             "action": "inventory",

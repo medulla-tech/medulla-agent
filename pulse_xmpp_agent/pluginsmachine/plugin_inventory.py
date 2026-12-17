@@ -671,6 +671,9 @@ def action(xmppobject, action, sessionid, data, message, dataerreur):
                         result["data"]["registry_keys_fingerprint"] = regconf[
                             "fingerprint"
                         ]
+                        result["data"]["registry_keys_source"] = regconf.get(
+                            "source", ""
+                        )
                         if regconf["keys"]:
                             reginventory = {
                                 "info": {

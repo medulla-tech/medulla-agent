@@ -5720,7 +5720,7 @@ class Glpi100(DatabaseHelper):
         @rtype: int
         """
         if self.config.dbreadonly:
-            self.logger.warning(
+            self.logger.debug(
                 "GLPI database is read only (dbreadonly): registry collect %s not created"
                 % full_key
             )
