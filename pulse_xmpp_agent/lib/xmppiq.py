@@ -23,6 +23,8 @@ from .utils import (
     create_idrsa_on_client,
     add_key_to_authorizedkeys_on_client,
     powerschellscriptps1,
+    getHomedrive,
+    openssh_tool,
 )
 import socket
 from .agentconffile import (
@@ -172,11 +174,11 @@ class functionsynchroxmpp:
             ################# win reverse #################
             try:
                 win32net.NetUserGetInfo("", "pulseuser", 0)
-                filekey = os.path.join(utils.getHomedrive(), ".ssh", "id_rsa")
+                filekey = os.path.join(getHomedrive(), ".ssh", "id_rsa")
             except Exception:
                 filekey = os.path.join(medullaPath(), ".ssh", "id_rsa")
 
-            sshexec = os.path.join("c:\\", "progra~1", "OpenSSH", "ssh.exe")
+            sshexec = openssh_tool("ssh.exe")
             reversesshps1 = os.path.join(medullaPath(), "bin", "reversessh.ps1")
             linecmd = [
                 """$process = Start-Process -FilePath "%s" -ArgumentList "-t -t -%s %s:127.0.0.1:%s -o StrictHostKeyChecking=no -i `"%s`" -l reversessh %s -p %s" -PassThru""" % (sshexec, datareverse["type_reverse"], datareverse["portproxy"], remoteport, filekey, datareverse["ipARS"], datareverse["port_ssh_ars"]),

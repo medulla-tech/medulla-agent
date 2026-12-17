@@ -2777,6 +2777,24 @@ def utc2local(utc):
     return utc + offset
 
 
+def openssh_tool(name):
+    """Path of an OpenSSH client tool (ssh.exe, scp.exe, ssh-keygen.exe) on Windows.
+
+    The Medulla OpenSSH (zip or MSI) is in Program Files; the one shipped with
+    Windows is in System32 (Sysnative seen from a 32-bit process).
+    """
+    windir = os.environ.get("SystemRoot", "C:\\Windows")
+    for folder in (
+        os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "OpenSSH"),
+        os.path.join(windir, "System32", "OpenSSH"),
+        os.path.join(windir, "Sysnative", "OpenSSH"),
+    ):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    return os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "OpenSSH", name)
+
+
 def getHomedrive(username="pulseuser"):
     """
     Retrieve the path to the home of the user `username`
@@ -2824,8 +2842,8 @@ def keypub():
             pathkey = os.path.join(medullaPath(), ".ssh")
         if not os.path.isfile(os.path.join(pathkey, "id_rsa")):
             obj = simplecommand(
-                '"C:\\progra~1\\OpenSSH\\ssh-keygen.exe" -b 2048 -t rsa -f "%s" -q -N ""'
-                % os.path.join(pathkey, "id_rsa")
+                '"%s" -b 2048 -t rsa -f "%s" -q -N ""'
+                % (openssh_tool("ssh-keygen.exe"), os.path.join(pathkey, "id_rsa"))
             )
         return file_get_contents(os.path.join(pathkey, "id_rsa.pub"))
     elif sys.platform.startswith("darwin"):

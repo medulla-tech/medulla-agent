@@ -83,7 +83,7 @@ def _windows_reverse_ssh(
         filekey = os.path.join(medullaPath(), ".ssh", "id_rsa")
     utils.apply_perms_sshkey(filekey, private=True)
 
-    sshexec = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "OpenSSH", "ssh.exe")
+    sshexec = utils.openssh_tool("ssh.exe")
     bindir = os.path.join(medullaPath(), "bin")
     os.makedirs(bindir, exist_ok=True)
     persistence = str(data.get("persistence", "no") or "no")
