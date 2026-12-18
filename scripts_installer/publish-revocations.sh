@@ -1,25 +1,7 @@
 #!/bin/bash
-#
-# (c) 2026 Siveo, http://www.siveo.net
-#
-# $Id$
-#
-# This file is part of Medulla.
-#
-# Medulla is free software; you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation; either version 2 of the License, or
-# (at your option) any later version.
-#
-# Medulla is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with Medulla; if not, write to the Free Software
-# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
-# MA 02110-1301, USA.
+# -*- coding:Utf-8; -*
+# SPDX-FileCopyrightText: 2024-2026 Medulla / Natsu, http://www.medulla-tech.io
+# SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Installs a new revocation list on the server and publishes it next to the
 # parameters of every organisation. The list must be signed by the root and
