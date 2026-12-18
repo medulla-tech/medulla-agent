@@ -152,6 +152,8 @@ ROOTCERTIFICATE_FILENAME="medulla-rootca.cert.pem"
 CACERTIFICATE_FILENAME="medulla-ca-chain.cert.pem"
 CACERT_NAME="Medulla CA Cert"
 CACERT_VERSION="1.1"
+PARAMETERS_SIGNING_KEY="/etc/medulla/parameters/server.key"
+BASE_AGENT=0
 VIM_NAME="Medulla Vim"
 # Display usage
 display_usage() {
@@ -174,6 +176,10 @@ check_arguments() {
                 ;;
             --minimal*)
                 MINIMAL=1
+                shift
+                ;;
+            --base-agent*)
+                BASE_AGENT=1
                 shift
                 ;;
             --base-url*)
@@ -434,6 +440,7 @@ update_nsi_script() {
         -e "s/@@FULL_OR_DL_RSYNC@@/${FULL_OR_DL_RSYNC}/" \
         -e "s/@@INVENTORY_TAG@@/${INVENTORY_TAG}/" \
         -e "s/@@GENERATED_SIZE@@/${GENERATED_SIZE}/" \
+        -e "s/@@BASE_AGENT@@/${BASE_AGENT}/" \
         -e "s/@@CREATE_PROFILE_FILENAME@@/${CREATE_PROFILE_FILENAME}/" \
         -e "s/@@REMOVE_PROFILE_FILENAME@@/${REMOVE_PROFILE_FILENAME}/" \
         -e "s/@@PULSE_SERVICE_FILENAME@@/${PULSE_SERVICE_FILENAME}/" \
@@ -469,6 +476,13 @@ generate_agent_installer() {
 	fi
     chmod a+r /var/lib/pulse2/clients/win/Medulla-Agent-windows-*.exe
 
+    # The base agent is not client specific: it stays out of the client agents
+    if [[ ${BASE_AGENT} -eq 1 ]]; then
+        ln -s -f Medulla-Agent-windows-BASE-${AGENT_VERSION}.exe Medulla-Agent-windows-BASE-latest.exe
+        colored_echo green "### INFO  Generating installer... Done"
+        return
+    fi
+
     # Create symlinks to latest version
     if [[ ${INVENTORY_TAG} == '' ]]; then
         if [[ ${MINIMAL} -eq 1 ]]; then
@@ -492,6 +506,34 @@ generate_agent_installer() {
 
 }
 
+read_download_tag() {
+    # The agents of an organisation are published under its download tag
+    [[ ${INVENTORY_TAG} =~ ^[A-Za-z0-9._-]+$ ]] || return
+    local config=/etc/mmc/plugins/xmppmaster.ini.local
+    local dbhost=$(crudini --get ${config} database dbhost 2> /dev/null || echo localhost)
+    local dbport=$(crudini --get ${config} database dbport 2> /dev/null || echo 3306)
+    local dbuser=$(crudini --get ${config} database dbuser 2> /dev/null || echo mmc)
+    local dbpass=$(crudini --get ${config} database dbpasswd 2> /dev/null)
+    mysql -u${dbuser} -p${dbpass} -h${dbhost} -P${dbport} -Dadmin -Bse \
+        "SELECT dl_tag FROM saas_organisations WHERE tag_name='${INVENTORY_TAG}';" 2> /dev/null
+}
+
+sign_client_parameters() {
+    # Only the client agents of servers holding a signing key are concerned
+    if [[ ${BASE_AGENT} -eq 1 ]] || [ ! -f ${PARAMETERS_SIGNING_KEY} ]; then
+        return
+    fi
+    colored_echo blue "### INFO Signing client parameters..."
+    local download_tag=$(read_download_tag)
+    ../sign-client-parameters.sh --organisation="${INVENTORY_TAG:-default}" \
+        --download-tag="${download_tag}" --key="${PARAMETERS_SIGNING_KEY}"
+    if [ ! $? -eq 0 ]; then
+        colored_echo red "### ER... Signing of client parameters failed"
+        exit 1
+    fi
+    colored_echo green "### INFO Signing client parameters... Done"
+}
+
 # Run the script
 check_arguments "$@"
 prepare_mandatory_includes
@@ -500,9 +542,13 @@ if [[ ${MINIMAL} -eq 1 ]]; then
 else
 	compute_parameters_full
 fi
+if [[ ${BASE_AGENT} -eq 1 ]]; then
+    GENERATED_SIZE='BASE'
+fi
 update_nsi_script
 configure_ssh_plugin
 enable_and_configure_vnc_plugin
 configure_rdp_plugin
 configure_inventory_plugin
 generate_agent_installer
+sign_client_parameters

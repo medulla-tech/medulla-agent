@@ -11,6 +11,7 @@ import hashlib
 from optparse import OptionParser
 import os
 import subprocess
+import traceback
 import time
 import json
 import shutil
@@ -1080,6 +1081,34 @@ def conffilename(agenttype):
     return fileconf if os.path.isfile(fileconf) else conffilenameparameter
 
 
+def refresh_signed_parameters():
+    """
+    Download the signed parameters of an agent that has a bootstrap.ini.
+
+    The base agent always has one, filled from /server and /tag or, without
+    them, from another source such as the registry. The module is only loaded
+    on these agents, and a failure never stops the
+    launcher: the agent keeps its current configuration. The base agent has no
+    configuration before its first parameters, so it keeps trying.
+    """
+    configuration_directory = directoryconffile()
+    if configuration_directory is None or not os.path.isfile(
+        os.path.join(configuration_directory, "bootstrap.ini")
+    ):
+        return
+    agent_configuration = os.path.join(configuration_directory, "agentconf.ini")
+    while True:
+        try:
+            from lib.signed_parameters import refresh_parameters
+
+            refresh_parameters(configuration_directory)
+        except Exception:
+            logger.error("Signed parameters not updated:\n%s" % traceback.format_exc())
+        if os.path.isfile(agent_configuration):
+            return
+        time.sleep(60)
+
+
 def testagentconf(typeconf):
     if typeconf == "relayserver":
         return True
@@ -1337,6 +1366,9 @@ if __name__ == "__main__":
 
     if os.path.exists(BOOL_DISABLE_RESCUE):
         opts.check_agent = False
+
+    if opts.typemachine.lower() in ["machine"]:
+        refresh_signed_parameters()
 
     namefileconfig = os.path.join(directoryconffile(), conffilename(opts.typemachine))
     templatefileconfig = os.path.join(directoryconffile(), namefileconfig) + ".tpl"

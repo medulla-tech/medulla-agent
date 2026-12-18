@@ -22,6 +22,7 @@ elif sys.platform.startswith("win"):
         "comtypes >= 1.1.14",
         "wmi >= 1.5.1",
         "pycryptodome >= 3.15.0",
+        "cryptography >= 41.0.2",
     ]
 else:
     platform_requires = [
