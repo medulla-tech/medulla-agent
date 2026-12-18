@@ -49,7 +49,7 @@ def start(objectxmpp):
         repeat=True,
     )
     if not (config["url"] and config["server_id"] and config["key"]):
-        logger.error("Plugin loadupdates: url, server_id and key are required in loadupdates.ini")
+        logger.error("Plugin loadupdates: url, server_id and key are required in loadupdates.ini.local")
         with database.store() as store:
             store.save_error(NOT_CONFIGURED)
         return
