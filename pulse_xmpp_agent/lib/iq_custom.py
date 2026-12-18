@@ -713,7 +713,6 @@ class iq_custom_xep:
         self.iq.send(
             callback=self.on_response,
             timeout=int(self.timeout),
-            timeout_callback=self.on_timeout,
         )
         while True:
             if not timeoutloop:

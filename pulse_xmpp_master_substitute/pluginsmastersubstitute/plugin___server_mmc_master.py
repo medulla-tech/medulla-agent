@@ -328,7 +328,7 @@ def process_connection_ssl(self, connection):
             logger.debug("======== process_connection_ssl fin  ========")
             logger.debug("process_connection_ssl fin SSL : %s" % e)
         except Exception as e:
-            logger.debug("error the backtrace %s" % traceback.format_exc())
+            logger.error("error the backtrace %s" % traceback.format_exc())
         finally:
             logger.debug("======== process_connection_ssl finally  ========")
             # Fermeture de la connexion SSL
