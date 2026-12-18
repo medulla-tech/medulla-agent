@@ -96,8 +96,8 @@ def check_tightvnc_configuration(xmppobject):
             {
                 "key": "LoopbackOnly",
                 "type": "REG_DWORD",
-                "value": "0x0",
-                "set_value": "0",
+                "value": "0x1",
+                "set_value": "1",
             },
             {
                 "key": "AcceptHttpConnections",
@@ -251,11 +251,11 @@ def updatetightvnc(xmppobject):
             )
             # Enable loopback connection
             install_options = (
-                install_options + " SET_ALLOWLOOPBACK=1 VALUE_OF_ALLOWLOOPBACK=0"
+                install_options + " SET_ALLOWLOOPBACK=1 VALUE_OF_ALLOWLOOPBACK=1"
             )
             # Allow on all interfaces
             install_options = (
-                install_options + " SET_LOOPBACKONLY=1 VALUE_OF_LOOPBACKONLY=0"
+                install_options + " SET_LOOPBACKONLY=1 VALUE_OF_LOOPBACKONLY=1"
             )
             # Only allow from 127.0.0.1 and query user
             install_options = (
@@ -274,7 +274,7 @@ def updatetightvnc(xmppobject):
             # Show service icon
             install_options = (
                 install_options
-                + " SET_RUNCONTROLINTERFACE=1 VALUE_OF_RUNCONTROLINTERFACE=1"
+                + " SET_RUNCONTROLINTERFACE=1 VALUE_OF_RUNCONTROLINTERFACE=0"
             )
             # Hide wallpaper
             install_options = (
