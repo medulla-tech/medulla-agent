@@ -27,7 +27,7 @@ if sys.platform.startswith("win"):
     import win32api
 
 logger = logging.getLogger()
-plugin = {"VERSION": "4.9", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
+plugin = {"VERSION": "4.10", "NAME": "reverse_ssh_on", "TYPE": "all"}  # fmt: skip
 
 
 def _xmpplog(objectxmpp, sessionid, text, type="deploy"):
@@ -209,6 +209,15 @@ def runProcess(cmd, shell=False, envoption=os.environ):
 def action(objectxmpp, action, sessionid, data, message, dataerreur):
     returnmessage = dataerreur.copy()
     if objectxmpp.config.agenttype in ["relayserver"]:
+        if "request" not in data and "typeinfo" in data:
+            # Copie de la reponse askinfo renvoyee au relais par un substitut
+            # (sendemettor) : le poste a deja recu l'ordre, rien a faire ici.
+            logger.debug(
+                "Reverse SSH session %s: copy of the askinfo answer from %s ignored",
+                sessionid,
+                message["from"],
+            )
+            return
         # Make sure reversessh account and keys exist
         msg = []
         username = "reversessh"
@@ -269,7 +278,8 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 returnmessage["data"]["fromplugin"] = plugin["NAME"]
                 returnmessage["data"]["typeinfo"] = "info_xmppmachinebyuuid"
                 returnmessage["data"]["sendother"] = "data@infos@jid"
-                returnmessage["data"]["sendemettor"] = True
+                # Le substitut envoie l'ordre au poste ; une copie au relais ne sert a rien
+                returnmessage["data"]["sendemettor"] = False
                 returnmessage["data"]["relayserverip"] = objectxmpp.ipconnection
                 returnmessage["data"]["reversessh_server_port"] = reversessh_server_port
                 returnmessage["data"]["key"] = utils.get_relayserver_reversessh_idrsa(
@@ -299,7 +309,8 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                 returnmessage["data"]["fromplugin"] = plugin["NAME"]
                 returnmessage["data"]["typeinfo"] = "info_xmppmachinebyuuid"
                 returnmessage["data"]["sendother"] = "data@infos@jid"
-                returnmessage["data"]["sendemettor"] = True
+                # Le substitut envoie l'ordre au poste ; une copie au relais ne sert a rien
+                returnmessage["data"]["sendemettor"] = False
                 returnmessage["data"]["relayserverip"] = objectxmpp.ipconnection
                 returnmessage["data"]["reversessh_server_port"] = reversessh_server_port
                 returnmessage["data"]["key"] = utils.get_relayserver_reversessh_idrsa(

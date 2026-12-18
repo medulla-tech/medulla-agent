@@ -142,6 +142,32 @@ class MUCBot(slixmpp.ClientXMPP):
 
         base_message_queue_posix().clean_file_all_message(prefixe=self.boundjid.user)
 
+    def send(self, data, use_filters=True):
+        """
+        Send a stanza, from the event loop or from any other thread.
+
+        Plugins run in executor threads (see lib.utils.call_plugin). slixmpp puts
+        the stanza in an asyncio.Queue, which is not thread safe: filled from
+        another thread, it does not wake the event loop, and the stanza waits
+        until the loop wakes up for something else (an incoming stanza, a
+        timer). This delayed every message sent by a plugin by several
+        seconds (orders to relays and machines, results, logs).
+        Outside the loop thread, the send is handed to the loop with
+        call_soon_threadsafe, which wakes it up at once.
+        """
+        send = super().send
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self.loop:
+            return send(data, use_filters)
+        try:
+            self.loop.call_soon_threadsafe(send, data, use_filters)
+        except RuntimeError:
+            # Loop closed (agent stopping): previous behaviour
+            send(data, use_filters)
+
     def sendbigdatatoagent(self, jid_receiver, data_utf8_json, segment_size=65535):
         """
         Envoie de gros volumes de données à un agent XMPP en plusieurs segments.
