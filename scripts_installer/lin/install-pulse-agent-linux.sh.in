@@ -202,7 +202,8 @@ setup_agent() {
     # Setting up SSH daemon
     echo "Setting up SSH daemon ..."
     sed -i "s/^#?Port .*$/Port ${SSH_PORT}/" /etc/ssh/sshd_config
-    echo -e "PubkeyAcceptedAlgorithms +ssh-rsa\nHostKeyAlgorithms +ssh-rsa" > /etc/ssh/sshd_config.d/medulla.conf
+    echo "PubkeyAcceptedAlgorithms +ssh-rsa" > /etc/ssh/sshd_config.d/medulla.conf
+    echo "HostKeyAlgorithms +ssh-rsa" >> /etc/ssh/sshd_config.d/medulla.conf
     case "$DISTRO" in
         almalinux) systemctl restart sshd ;;
         *)         systemctl restart ssh  ;;
