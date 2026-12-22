@@ -64,6 +64,7 @@ import gzip
 import string
 import tarfile
 import urllib
+import urllib.parse
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from functools import wraps
@@ -4544,6 +4545,37 @@ class geolocalisation_agent:
         return objip
 
 
+# Agent used by downloadfile in "ssh" mode (set at agent startup).
+_DOWNLOAD_AGENT = None
+_SSH_DOWNLOAD_NAME = re.compile(r"^[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*$")
+
+
+def register_download_agent(xmppobject):
+    """Register the agent whose configuration selects the download method."""
+    global _DOWNLOAD_AGENT
+    _DOWNLOAD_AGENT = xmppobject
+
+
+def sha256_of_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fileobj:
+        for block in iter(lambda: fileobj.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _ssh_download_key():
+    if sys.platform.startswith("win"):
+        try:
+            win32net.NetUserGetInfo("", "pulseuser", 0)
+            return os.path.join(getHomedrive(), ".ssh", "id_rsa")
+        except Exception:
+            return os.path.join(medullaPath(), ".ssh", "id_rsa")
+    if sys.platform.startswith("darwin"):
+        return os.path.join("/", "var", "root", ".ssh", "id_rsa")
+    return os.path.join(os.path.expanduser("~pulseuser"), ".ssh", "id_rsa")
+
+
 class downloadfile:
     def __init__(self, url, urllocalfile=None):
         """
@@ -4599,6 +4631,9 @@ class downloadfile:
         Returns:
             bool success, string return code
         """
+        ssh_source = self._ssh_source()
+        if ssh_source:
+            return self.downloadssh(*ssh_source)
         try:
             f = urllib2.urlopen(self.url)
             if self.urllocalfile is None:
@@ -4625,6 +4660,169 @@ class downloadfile:
         ):  # handle other exceptions such as attribute errors skipcq: FLK-E722
             # return False, "Unexpected error: %s", sys.exc_info()[0]
             return False, f"Unexpected error: {sys.exc_info()[0]}"
+
+    def _ssh_source(self):
+        """(agent, relative path) when this url must be fetched over SSH.
+
+        Only urls of the agent's update server are concerned, and only when
+        [updateagent] downloadmethod = ssh.
+        """
+        agent = _DOWNLOAD_AGENT
+        config = getattr(agent, "config", None)
+        if getattr(config, "downloadmethod", "http") != "ssh":
+            return None
+        base = config.update_server.rstrip("/") + "/downloads/"
+        if not self.url.startswith(base):
+            return None
+        return agent, self.url[len(base):]
+
+    def downloadssh(self, agent, relpath):
+        """Fetch a file of the relay downloads directory through an SSH -L tunnel.
+
+        The endpoint opens, as the reversessh account, a local port-forward to the
+        relay's own downloads HTTP service on loopback, then fetches the file over
+        that tunnel. No shell, no scp: this works with a reversessh account kept on
+        nologin, and the relay side only needs sshd to allow this single -L target
+        (PermitOpen), which blocks any other pivot.
+
+        The relay host key is not verified, so the expected SHA-256 is asked over
+        the trusted XMPP channel first; the file is kept only if it matches.
+        """
+        config = agent.config
+        localfile = self.urllocalfile or os.path.basename(relpath)
+        if not _SSH_DOWNLOAD_NAME.match(relpath) or ".." in relpath.split("/"):
+            return False, f"Invalid file name for SSH download: {relpath}"
+        try:
+            answer = agent.iqsendpulse(
+                str(agent.agentcommand),
+                {"action": "sha256file", "data": {"path": relpath}},
+                config.downloadsshtimeout,
+            )
+            if not isinstance(answer, dict):
+                answer = json.loads(answer)
+            expected = str(answer.get("sha256", "")).lower()
+        except Exception as e:
+            return False, f"No SHA-256 from relay for {relpath}: {e}"
+        if not re.match(r"^[0-9a-f]{64}$", expected):
+            return False, f"No SHA-256 from relay for {relpath}: {answer}"
+
+        if sys.platform.startswith("win"):
+            windir = os.environ.get("SystemRoot", "C:\\Windows")
+            candidates = [
+                os.path.join(
+                    os.environ.get("ProgramFiles", "C:\\Program Files"),
+                    "OpenSSH", "ssh.exe",
+                ),
+                os.path.join(windir, "System32", "OpenSSH", "ssh.exe"),
+                os.path.join(windir, "Sysnative", "OpenSSH", "ssh.exe"),
+            ]
+            ssh = next((c for c in candidates if os.path.isfile(c)), candidates[0])
+            nullfile = "NUL"
+        else:
+            ssh = "ssh"
+            nullfile = "/dev/null"
+        # Free local port for the tunnel entry.
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", 0))
+        localport = sock.getsockname()[1]
+        sock.close()
+
+        host = urllib.parse.urlparse(config.update_server).hostname
+        forward = "127.0.0.1:%d:%s:%d" % (
+            localport,
+            config.downloadsshloopbackhost,
+            config.downloadsshloopbackport,
+        )
+        cmd = [
+            ssh, "-N", "-T", "-L", forward,
+            "-p", str(config.downloadsshport),
+            "-o", "IdentityFile=%s" % _ssh_download_key(),
+            "-o", "IdentitiesOnly=yes",
+            "-o", "UserKnownHostsFile=%s" % nullfile,
+            "-o", "StrictHostKeyChecking=no",
+            "-o", "BatchMode=yes",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ConnectTimeout=20",
+            "%s@%s" % (config.downloadsshuser, host),
+        ]
+        tunnel = None
+        try:
+            tunnel = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            # Wait for the tunnel to accept connections (max ~25 s).
+            deadline = time.time() + 25
+            ready = False
+            while time.time() < deadline:
+                if tunnel.poll() is not None:
+                    err = tunnel.stderr.read().decode("utf-8", "replace").strip()
+                    return False, "SSH tunnel for %s failed: %s" % (relpath, err)
+                c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                c.settimeout(1)
+                try:
+                    c.connect(("127.0.0.1", localport))
+                    c.close()
+                    ready = True
+                    break
+                except OSError:
+                    c.close()
+                    time.sleep(0.3)
+            if not ready:
+                return False, "SSH tunnel for %s not ready in time" % relpath
+
+            # HTTP fetch through the tunnel (the relay's own downloads service).
+            url = "http://127.0.0.1:%d/downloads/%s" % (localport, relpath)
+            try:
+                resp = urllib2.urlopen(url, None, config.downloadsshtimeout)
+                with open(localfile, "wb") as out:
+                    while True:
+                        chunk = resp.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+            except Exception as e:
+                try:
+                    os.remove(localfile)
+                except OSError:
+                    pass
+                return False, "SSH download of %s failed: %s" % (relpath, e)
+        finally:
+            if tunnel is not None and tunnel.poll() is None:
+                try:
+                    tunnel.terminate()
+                    try:
+                        tunnel.wait(timeout=5)
+                    except Exception:
+                        tunnel.kill()
+                except Exception:
+                    pass
+        try:
+            received = sha256_of_file(localfile)
+        except OSError as e:
+            return False, f"I/O error on {localfile}: {e}"
+        if received != expected:
+            try:
+                os.remove(localfile)
+            except OSError:
+                pass
+            logging.getLogger().error(
+                "SSH download of %s rejected: SHA-256 %s, relay expects %s",
+                relpath,
+                received,
+                expected,
+            )
+            return False, "SHA-256 mismatch for %s (expected %s, received %s)" % (
+                relpath,
+                expected,
+                received,
+            )
+        logging.getLogger().info(
+            "SSH download of %s done, SHA-256 %s verified", relpath, received
+        )
+        return True, "Download successful (ssh tunnel, sha256 verified)"
 
 
 def minifyjsonstring(strjson):

@@ -576,6 +576,28 @@ class confParameter:
         else:
             self.update_server = "http://%s" % self.Server
 
+        # Download of update files: "http" (default) or "ssh" (scp from the
+        # relay, SHA-256 checked against the value the relay gives over XMPP).
+        self.downloadmethod = "http"
+        if Config.has_option("updateagent", "downloadmethod"):
+            self.downloadmethod = Config.get("updateagent", "downloadmethod").strip().lower()
+        self.downloadsshuser = "reversessh"
+        if Config.has_option("updateagent", "downloadsshuser"):
+            self.downloadsshuser = Config.get("updateagent", "downloadsshuser")
+        self.downloadsshport = 22
+        if Config.has_option("updateagent", "downloadsshport"):
+            self.downloadsshport = Config.getint("updateagent", "downloadsshport")
+        # Service HTTP local du relais (dossier downloads) atteint par un tunnel SSH -L.
+        self.downloadsshloopbackhost = "127.0.0.1"
+        if Config.has_option("updateagent", "downloadsshloopbackhost"):
+            self.downloadsshloopbackhost = Config.get("updateagent", "downloadsshloopbackhost")
+        self.downloadsshloopbackport = 80
+        if Config.has_option("updateagent", "downloadsshloopbackport"):
+            self.downloadsshloopbackport = Config.getint("updateagent", "downloadsshloopbackport")
+        self.downloadsshtimeout = 600
+        if Config.has_option("updateagent", "downloadsshtimeout"):
+            self.downloadsshtimeout = Config.getint("updateagent", "downloadsshtimeout")
+
         if Config.has_option("networkstatus", "netchanging"):
             self.netchanging = Config.getint("networkstatus", "netchanging")
         else:
