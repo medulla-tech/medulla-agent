@@ -2569,11 +2569,11 @@ def vnc_set_permission(askpermission=1):
         return
     if sys.platform.startswith("win"):
         if askpermission == 0:
-            cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryAcceptOnTimeout /t REG_DWORD /d 1 && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryTimeout /t REG_DWORD /d 1 && net stop tvnserver && net start tvnserver'
+            cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v IpAccessControl /t REG_SZ /d "0.0.0.0-255.255.255.255:0" && (sc query tvnserver | find "RUNNING" >nul & if errorlevel 1 (net start tvnserver) else ("%ProgramFiles%\\TightVNC\\tvnserver.exe" -controlservice -reload & "%ProgramFiles%\\TightVNC\\tvnserver.exe" -controlservice -sharefull))'
         else:
-            cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryAcceptOnTimeout /t REG_DWORD /d 0 && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryTimeout /t REG_DWORD /d 20 && net stop tvnserver && net start tvnserver'
+            cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v IpAccessControl /t REG_SZ /d "0.0.0.0-255.255.255.255:2" && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryAcceptOnTimeout /t REG_DWORD /d 0 && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryTimeout /t REG_DWORD /d 20 && (sc query tvnserver | find "RUNNING" >nul & if errorlevel 1 (net start tvnserver) else ("%ProgramFiles%\\TightVNC\\tvnserver.exe" -controlservice -reload & "%ProgramFiles%\\TightVNC\\tvnserver.exe" -controlservice -sharefull))'
         logging.debug(
-            "Setting the TightVNC connection prompt to %s and restarting tvnserver",
+            "Setting the TightVNC connection prompt to %s and reloading the tvnserver settings",
             askpermission,
         )
         os.system(cmd)

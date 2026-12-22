@@ -86,6 +86,7 @@ def dispach_iq_command(xmppobject, jsonin):
         "packageslist",
         "reversesshqa",
         "get_id_rsa",
+        "screenlayout",
     ]
     if data["action"] in listactioncommand:
         logger.debug("Calling IQ function %s", data["action"])
@@ -111,6 +112,71 @@ def logdeploymsg(xmppobject, msg, sessionid):
         module="Deployment | Cluster | Notify",
         date=None,
     )
+
+
+def normalize_screen_layout(rawscreens):
+    """
+    Screens as (x, y, width, height), positions being unsigned 32-bit registry values.
+    Returns them in the virtual desktop frame (origin top-left), deduplicated, sorted by x then y.
+    """
+    screens = set()
+    for x, y, width, height in rawscreens:
+        if width <= 0 or height <= 0:
+            continue
+        x = x - 0x100000000 if x >= 0x80000000 else x
+        y = y - 0x100000000 if y >= 0x80000000 else y
+        screens.add((x, y, width, height))
+    if not screens:
+        return []
+    minx = min(screen[0] for screen in screens)
+    miny = min(screen[1] for screen in screens)
+    return [
+        {"x": x - minx, "y": y - miny, "width": width, "height": height}
+        for x, y, width, height in sorted(screens)
+    ]
+
+
+def read_windows_screen_layout():
+    """
+    Raw screens of the active display configuration, read in the Windows registry.
+    The active configuration is the stored one with the highest Timestamp.
+    """
+    import winreg
+
+    configurations = "SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\Configuration"
+    latest = -1
+    rawscreens = []
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, configurations) as root:
+        for index in range(winreg.QueryInfoKey(root)[0]):
+            try:
+                with winreg.OpenKey(root, winreg.EnumKey(root, index)) as configuration:
+                    timestamp = winreg.QueryValueEx(configuration, "Timestamp")[0]
+                    if isinstance(timestamp, bytes):
+                        timestamp = int.from_bytes(timestamp, "little")
+                    if timestamp <= latest:
+                        continue
+                    found = []
+                    for position in range(winreg.QueryInfoKey(configuration)[0]):
+                        with winreg.OpenKey(
+                            configuration, winreg.EnumKey(configuration, position)
+                        ) as screen:
+                            found.append(
+                                tuple(
+                                    int(winreg.QueryValueEx(screen, name)[0])
+                                    for name in (
+                                        "Position.cx",
+                                        "Position.cy",
+                                        "PrimSurfSize.cx",
+                                        "PrimSurfSize.cy",
+                                    )
+                                )
+                            )
+                    if found:
+                        latest = timestamp
+                        rawscreens = found
+            except (OSError, TypeError, ValueError):
+                continue
+    return rawscreens
 
 
 class functionsynchroxmpp:
@@ -429,6 +495,17 @@ class functionsynchroxmpp:
             x for x in os.listdir(directoryconffile()) if x.endswith(".ini")
         ]
         data["data"] = {"result": listfileedit}
+        return json.dumps(data)
+
+    @staticmethod
+    def screenlayout(xmppobject, data):
+        screens = []
+        if sys.platform.startswith("win"):
+            try:
+                screens = normalize_screen_layout(read_windows_screen_layout())
+            except Exception as e:
+                logger.warning("Screen layout could not be read: %s", e)
+        data["data"] = {"screens": screens}
         return json.dumps(data)
 
     @staticmethod
