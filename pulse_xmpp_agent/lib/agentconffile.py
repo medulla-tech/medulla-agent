@@ -7,6 +7,7 @@ import sys
 import os
 import shutil
 import logging
+import importlib.util
 
 logger = logging.getLogger()
 
@@ -25,6 +26,53 @@ def medullaPath():
     elif sys.platform.startswith("darwin"):
         medullapath = os.path.join("/opt", "medulla")
     return medullapath if os.path.isdir(medullapath) else None
+
+
+def agent_logo():
+    """
+    Returns:
+        str: The logo downloaded in the bin folder of the Medulla install
+        (Windows), None when there is no such install folder.
+    """
+    path = medullaPath()
+    return os.path.join(path, "bin", "medulla_logo.png") if path else None
+
+
+def kiosk_logo():
+    """
+    Returns:
+        str: The logo of the kiosk, None when the kiosk is not installed.
+    """
+    try:
+        spec = importlib.util.find_spec("kiosk_interface")
+    except (ImportError, ValueError):
+        return None
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    return os.path.join(
+        list(spec.submodule_search_locations)[0], "datas", "medulla_logo.png"
+    )
+
+
+def kiosk_icon():
+    """
+    Returns:
+        str: The square icon of the kiosk, None when the kiosk is not installed.
+    """
+    logo = kiosk_logo()
+    return os.path.join(os.path.dirname(logo), "medulla.png") if logo else None
+
+
+def medulla_logo():
+    """
+    Returns:
+        str: The first Medulla logo present on the machine, None without any.
+    """
+    for source in (agent_logo, kiosk_logo):
+        path = source()
+        if path and os.path.isfile(path):
+            return path
+    return None
 
 
 def directoryconffile():

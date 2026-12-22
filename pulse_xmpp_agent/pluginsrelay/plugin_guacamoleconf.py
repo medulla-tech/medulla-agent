@@ -13,25 +13,45 @@ class GuacamoleError(Exception):
     pass
 
 
-plugin = {"VERSION": "2.24", "NAME": "guacamoleconf", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "2.25", "NAME": "guacamoleconf", "TYPE": "relayserver"}  # fmt: skip
 logger = logging.getLogger()
 
 
-def get_free_tcp_port(objectxmpp):
+def port_already_given(cursor, port):
     """
-    Get a free TCP port.
+    Returns:
+    bool: True when the port is the one of another connection.
+    """
+    cursor.execute(
+        "SELECT 1 FROM guacamole_connection_parameter"
+        " WHERE parameter_name = 'port' AND parameter_value = %s LIMIT 1",
+        (str(port),),
+    )
+    return cursor.fetchone() is not None
+
+
+def get_free_tcp_port(objectxmpp, cursor):
+    """
+    Get a free TCP port, given to no other connection: the tunnel of a
+    computer stays closed most of the time, its port looks free meanwhile.
 
     Parameters:
     - objectxmpp: The XMPP object representing the current agent.
+    - cursor: The cursor on the Guacamole database.
 
     Returns:
     int: A free TCP port.
     """
     port = -1
+    tcp = None
     try:
-        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        tcp.bind(("", 0))
-        addr, port = tcp.getsockname()
+        for _ in range(50):
+            tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            tcp.bind(("", 0))
+            addr, port = tcp.getsockname()
+            tcp.close()
+            if not port_already_given(cursor, port):
+                break
     except Exception as e:
         errorstr = "%s" % traceback.format_exc()
         logger.error("\n%s" % (errorstr))
@@ -41,7 +61,8 @@ def get_free_tcp_port(objectxmpp):
             "%s" % (str(e), objectxmpp.boundjid.bare, errorstr)
         )
     finally:
-        tcp.close()
+        if tcp is not None:
+            tcp.close()
     return port
 
 
@@ -232,7 +253,7 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                     # Machine is not reachable. We will need a reversessh
                     # connection
                     hostname = "localhost"
-                    port = get_free_tcp_port(objectxmpp)
+                    port = get_free_tcp_port(objectxmpp, cursor)
                     port_reverse = port
                 finally:
                     try:

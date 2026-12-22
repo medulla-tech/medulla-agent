@@ -141,7 +141,7 @@ def _user_token_in_session(session_id):
     return win32ts.WTSQueryUserToken(int(session_id))
 
 
-def run_in_session(argv, session_id=None, wait=True, timeout=600, as_user=False, cwd=None):
+def run_in_session(argv, session_id=None, wait=True, timeout=600, as_user=False, cwd=None, hidden=False):
     """
     Lance argv dans la session interactive.
 
@@ -151,6 +151,7 @@ def run_in_session(argv, session_id=None, wait=True, timeout=600, as_user=False,
     timeout   : secondes avant arrêt forcé quand wait=True
     as_user   : False => compte SYSTEM dans la session (comportement PAExec -s)
                 True  => compte de l'utilisateur connecté (recommandé à terme)
+    hidden    : True => the process starts without a visible window
 
     Retourne un dict compatible avec shellcommandtimeout().run() :
         {"code": int, "result": [], "pid": int|None, "cmd": str}
@@ -178,7 +179,7 @@ def run_in_session(argv, session_id=None, wait=True, timeout=600, as_user=False,
         si = win32process.STARTUPINFO()
         si.lpDesktop = "winsta0\\default"
         si.dwFlags = win32con.STARTF_USESHOWWINDOW
-        si.wShowWindow = win32con.SW_SHOWNORMAL
+        si.wShowWindow = win32con.SW_HIDE if hidden else win32con.SW_SHOWNORMAL
 
         flags = win32con.CREATE_UNICODE_ENVIRONMENT | win32con.CREATE_NEW_PROCESS_GROUP
 
