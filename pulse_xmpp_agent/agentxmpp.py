@@ -990,7 +990,9 @@ class MUCBot(ClientXMPP):
             iq["to"] = iq["from"]
             iq["from"] = self.boundjid.bare
             iq["error"]["text"] = str_message_erreur
-            messageerror = """{ "error" : "%s" }""" % str_message_erreur
+            messageerror = convert.encode_to_string_base64(
+                """{ "error" : "%s" }""" % str_message_erreur
+            )
             for childresult in iq.xml:
                 if childresult.tag.endswith("query"):
                     for z in childresult:
@@ -1123,7 +1125,9 @@ class MUCBot(ClientXMPP):
             iq["to"] = iq["from"]
             iq["from"] = self.boundjid.bare
             iq["error"]["text"] = str_message_erreur
-            messageerror = """{ "error" : "%s" }""" % str_message_erreur
+            messageerror = convert.encode_to_string_base64(
+                """{ "error" : "%s" }""" % str_message_erreur
+            )
             for childresult in iq.xml:
                 if childresult.tag.endswith("query"):
                     for z in childresult:
