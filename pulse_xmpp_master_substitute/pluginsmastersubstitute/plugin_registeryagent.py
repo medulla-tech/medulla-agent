@@ -185,10 +185,11 @@ def action(xmppobject, action, sessionid, data, msg, ret, dataobj):
                         if not interface["macnotshortened"]:
                             # on ne s'occupe pas des interface sans macadress
                             continue
-                        if test_mac_address_black_list(
+                        # MAC brute de l'OS : 00-09-0F-AA-00-01 sous Windows (psutil),
+                        # 00:09:0f:aa:00:01 sous Linux -> normalisee avant le test
+                        if is_mac_blacklisted(
                             interface["macnotshortened"],
                             xmppobject.blacklisted_mac_addresses,
-                            showinfobool=showinfobool,
                         ):
                             interfaceblacklistdata.append(interface)
                         elif interface["macaddress"] not in macaddressesadded:
@@ -1248,7 +1249,8 @@ def test_mac_address_black_list(macaddress, table_reg_for_match, showinfobool=Tr
 
 def is_mac_blacklisted(macaddress, table_reg_for_match):
     """Teste une MAC courte (00090faa0001) ou longue (00:09:0f:aa:00:01)
-    contre les regexp de blacklisted_mac_addresses (ecrites au format long)."""
+    contre les regexp de blacklisted_mac_addresses (ecrites au format long).
+    Accepte les separateurs ':' et '-' (format Windows) et toute casse."""
     if not macaddress:
         return False
     short = macaddress.lower().replace(":", "").replace("-", "")
