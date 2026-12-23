@@ -260,6 +260,13 @@ EOF
 
     systemctl enable xrdp
     systemctl start xrdp
+
+    case "$DISTRO" in
+        almalinux)
+            firewall-cmd --permanent --add-service=rdp
+            firewall-cmd --reload
+            ;;
+    esac
 }
 
 install_agent() {
