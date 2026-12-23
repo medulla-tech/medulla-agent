@@ -380,7 +380,7 @@ cp pulse_xmpp_agent/config/updatetightvnc.ini %buildroot%_var/lib/pulse2/clients
 cp pulse_xmpp_agent/config/updatebackupclient.ini %buildroot%_var/lib/pulse2/clients/config/
 cp pulse_xmpp_agent/config/am___server_tcpip.ini %buildroot%_var/lib/pulse2/clients/config/
 cp scripts_installer/generate-pulse-agent.sh %buildroot%_var/lib/pulse2/clients
-cp scripts_installer/generate-agent-package %buildroot%_var/lib/pulse2/clients
+cp scripts_installer/generate-agent-package.py %buildroot%_var/lib/pulse2/clients
 cp scripts_installer/HEADER.html %buildroot%_var/lib/pulse2/clients
 cp scripts_installer/style.css %buildroot%_var/lib/pulse2/clients
 mkdir -p %buildroot%_var/lib/pulse2/clients/win
@@ -407,7 +407,7 @@ cp -fr scripts_installer/win/nsis_libs/* %buildroot%_var/lib/pulse2/clients/win/
 mkdir -p %buildroot%_var/lib/pulse2/clients/win/artwork
 cp -fr scripts_installer/win/artwork/* %buildroot%_var/lib/pulse2/clients/win/artwork
 chmod +x %buildroot%_var/lib/pulse2/clients/*.sh
-chmod +x %buildroot%_var/lib/pulse2/clients/generate-agent-package
+chmod +x %buildroot%_var/lib/pulse2/clients/generate-agent-package.py
 cp pulse_xmpp_agent/script/create-profile.ps1 %buildroot%_var/lib/pulse2/clients/win/
 cp pulse_xmpp_agent/script/remove-profile.ps1 %buildroot%_var/lib/pulse2/clients/win/
 cp scripts_installer/win/pulse-service.py %buildroot%_var/lib/pulse2/clients/win/

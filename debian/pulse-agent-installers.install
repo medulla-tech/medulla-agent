@@ -7,7 +7,7 @@ var/lib/pulse2/clients/config/startupdate.ini
 /var/lib/pulse2/clients/config/updateopenssh.ini
 /var/lib/pulse2/clients/config/updatebackupclient.ini
 /var/lib/pulse2/clients/config/am___server_tcpip.ini
-var/lib/pulse2/clients/generate-agent-package
+var/lib/pulse2/clients/generate-agent-package.py
 var/lib/pulse2/clients/generate-pulse-agent.sh
 var/lib/pulse2/clients/sign-client-parameters.sh
 var/lib/pulse2/clients/publish-revocations.sh
