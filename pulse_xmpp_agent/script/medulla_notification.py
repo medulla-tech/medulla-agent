@@ -19,6 +19,28 @@ Any failure exits with another code and a message on the standard error:
     12  Qt gave up, most often because the display cannot be opened
     13  invalid command line, or no message to display
     14  the window was closed without an answer
+
+With --remote-frame PORT the script shows no window: it draws a frame around
+every screen for the time of a remote control session, and ends by itself
+once nothing is connected to this local VNC port any more:
+
+    0   the remote control connection is over
+
+The codes 10 to 13 keep their meaning, two more belong to the frame:
+
+    15  the connections to the VNC port cannot be read
+    16  Wayland session, a frame can be neither placed nor kept on top
+
+With --remote-toast the script shows no window either: on Windows, it shows
+a system notification under the Medulla name, its title given by -B and its
+text by -M, and ends by itself once the notification is gone:
+
+    0   the notification was shown
+
+The codes 10 to 13 keep their meaning, two more belong to the notification:
+
+    17  not on Windows, the other systems have their own notification
+    18  no notification area, or it cannot show a message
 """
 
 import sys
@@ -27,7 +49,9 @@ import re
 import signal
 import base64
 import ctypes
-import importlib.util
+import ctypes.util
+import subprocess
+import time
 import traceback
 from optparse import OptionParser
 
@@ -39,6 +63,12 @@ EXIT_PYQT_MISSING = 11
 EXIT_QT_FATAL = 12
 EXIT_BAD_COMMAND_LINE = 13
 EXIT_NO_ANSWER = 14
+EXIT_CONNECTION_OVER = 0
+EXIT_CONNECTIONS_UNREADABLE = 15
+EXIT_WAYLAND = 16
+EXIT_TOAST_SHOWN = 0
+EXIT_NOT_WINDOWS = 17
+EXIT_NO_NOTIFICATION_AREA = 18
 
 
 def fail(code, message):
@@ -53,12 +83,13 @@ try:
     from PyQt6.QtCore import (
         QDir,
         QLockFile,
+        QRect,
         Qt,
         QTimer,
         QtMsgType,
         qInstallMessageHandler,
     )
-    from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPixmap
+    from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPixmap
     from PyQt6.QtWidgets import (
         QApplication,
         QBoxLayout,
@@ -68,6 +99,8 @@ try:
         QLayout,
         QPushButton,
         QScrollArea,
+        QStyle,
+        QSystemTrayIcon,
         QVBoxLayout,
         QWidget,
     )
@@ -242,6 +275,21 @@ def parse_options():
         default=15,
         help=NO_EFFECT,
     )
+    optp.add_option(
+        "--remote-frame",
+        dest="remoteframe",
+        type="int",
+        default=None,
+        metavar="PORT",
+        help="frame around the screens while this local VNC port is connected, no window",
+    )
+    optp.add_option(
+        "--remote-toast",
+        action="store_true",
+        dest="remotetoast",
+        default=False,
+        help="Windows notification of title -B and text -M, no window",
+    )
     opts, _ = optp.parse_args()
     return opts
 
@@ -258,42 +306,14 @@ def decode_text(encoded):
 
 
 # Logo. It is not delivered with this script: it is taken from what is
-# already installed on the machine.
+# already installed on the machine. The first source giving a readable
+# picture is displayed, none gives a window without logo.
+try:
+    from pulse_xmpp_agent.lib.agentconffile import agent_logo, kiosk_logo
 
-
-def agent_logo():
-    """
-    Returns:
-        str: The logo downloaded in the bin folder of the Medulla install
-        (Windows), None when there is no such install folder.
-    """
-    try:
-        from pulse_xmpp_agent.lib.agentconffile import medullaPath
-
-        return os.path.join(medullaPath(), "bin", "medulla_logo.png")
-    except (ImportError, TypeError):
-        return None
-
-
-def kiosk_logo():
-    """
-    Returns:
-        str: The logo of the kiosk, None when the kiosk is not installed.
-    """
-    try:
-        spec = importlib.util.find_spec("kiosk_interface")
-    except (ImportError, ValueError):
-        return None
-    if spec is None or not spec.submodule_search_locations:
-        return None
-    return os.path.join(
-        list(spec.submodule_search_locations)[0], "datas", "medulla_logo.png"
-    )
-
-
-# The first source giving a readable picture is displayed, none gives a
-# window without logo.
-LOGO_SOURCES = (agent_logo, kiosk_logo)
+    LOGO_SOURCES = (agent_logo, kiosk_logo)
+except ImportError:
+    LOGO_SOURCES = ()
 
 
 def differs_from_background(image, x):
@@ -328,31 +348,44 @@ def brain_only(pixmap):
     return pixmap
 
 
+def find_logo_file():
+    """
+    Returns:
+        str: The first logo file holding a readable picture, None without any.
+    """
+    for source in LOGO_SOURCES:
+        path = source()
+        if path is not None and not QImage(path).isNull():
+            return path
+    return None
+
+
 def find_logo():
     """
     Returns:
         QPixmap: The brain of the Medulla logo, None when no source has it.
     """
-    for source in LOGO_SOURCES:
-        path = source()
-        if path is None:
-            continue
-        pixmap = QPixmap(path)
-        if not pixmap.isNull():
-            return brain_only(pixmap)
-    return None
+    path = find_logo_file()
+    if path is None:
+        return None
+    return brain_only(QPixmap(path))
 
 
 # Windows groups the windows of the task bar by application, and takes
 # this window for one of Python.
 WINDOWS_APPLICATION_ID = "Medulla.Notifications.1.0"
 
+# Application of the system notification. Windows reads its name and its
+# icon in the registry of the user, under this identifier.
+WINDOWS_TOAST_APPLICATION_ID = "Medulla"
+WINDOWS_APPLICATIONS_KEY = "Software\\Classes\\AppUserModelId"
+
 # Desktop entry of the kiosk, installed with the agent: the Linux desktops
 # take from it the icon of this window in their bar.
 DESKTOP_ENTRY = "medulla-kiosk"
 
 
-def declare_windows_application():
+def declare_windows_application(application_id=WINDOWS_APPLICATION_ID):
     """
     On Windows, declare this process as an application of its own, for its
     entry of the task bar to carry the icon of the window and not the one of
@@ -362,7 +395,7 @@ def declare_windows_application():
         return
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            WINDOWS_APPLICATION_ID
+            application_id
         )
     except (OSError, AttributeError) as error:
         print(
@@ -685,6 +718,408 @@ class NotificationWindow(QFrame):
         self.leave(EXIT_TIMEOUT, "TIMEOUT")
 
 
+# Frame of a remote control session: one window per screen, cut down to its
+# border, which takes neither the mouse nor the focus.
+
+FRAME_WIDTH = 4
+FRAME_CHECK_INTERVAL = 2
+FRAME_GRACE_DELAY = 20
+
+# macOS, NSWindowCollectionBehavior: on every desktop, kept in place by
+# Mission Control, shown with an application in full screen.
+MAC_EVERY_DESKTOP = (1 << 0) | (1 << 4) | (1 << 8)
+# macOS, NSScreenSaverWindowLevel: above the menu bar and the Dock.
+MAC_ABOVE_EVERYTHING = 1000
+# macOS, NSApplicationActivationPolicyAccessory: no Dock icon, no menu bar.
+MAC_ACCESSORY_APPLICATION = 1
+
+
+def command_lines(command):
+    return subprocess.run(
+        command, capture_output=True, text=True, timeout=10, check=True
+    ).stdout.splitlines()
+
+
+def netstat_sockets():
+    """
+    Returns:
+        list: The (local address, state) of the TCP sockets seen by netstat.
+    """
+    return [
+        (fields[3], fields[5])
+        for fields in (
+            line.split() for line in command_lines(["/usr/sbin/netstat", "-anp", "tcp"])
+        )
+        if len(fields) >= 6 and fields[0].startswith("tcp")
+    ]
+
+
+def nettop_sockets():
+    """
+    Returns:
+        list: The (local address, state) of the TCP sockets seen by nettop.
+    """
+    return [
+        (fields[1].split()[1].split("<->")[0], fields[3])
+        for fields in (
+            line.split(",")
+            for line in command_lines(
+                ["/usr/bin/nettop", "-x", "-n", "-L", "1", "-m", "tcp"]
+            )
+        )
+        if len(fields) >= 4 and fields[1].startswith("tcp")
+    ]
+
+
+def mac_connected_ports():
+    """
+    psutil reads the connections of macOS as root only. netstat was seen
+    listing no socket at all, without error, depending on the program that
+    starts it: nettop is then asked.
+
+    Returns:
+        set: The local ports of the established TCP connections.
+    """
+    for sockets in (netstat_sockets, nettop_sockets):
+        found = sockets()
+        if found:
+            return {
+                local.replace(":", ".").rsplit(".", 1)[-1]
+                for local, state in found
+                if state.upper() == "ESTABLISHED"
+            }
+    raise OSError("neither netstat nor nettop lists a TCP socket")
+
+
+def leave_mac_dock():
+    """
+    The Python of macOS starts as an application, with its icon in the Dock
+    and its name in the menu bar: make this process an accessory, which has
+    neither.
+    """
+    if sys.platform != "darwin":
+        return
+    try:
+        objc = ctypes.CDLL(ctypes.util.find_library("objc"))
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        shared = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(
+            ("objc_msgSend", objc)
+        )
+        set_policy = ctypes.CFUNCTYPE(
+            ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long
+        )(("objc_msgSend", objc))
+        application = shared(
+            objc.objc_getClass(b"NSApplication"),
+            objc.sel_registerName(b"sharedApplication"),
+        )
+        set_policy(
+            application,
+            objc.sel_registerName(b"setActivationPolicy:"),
+            MAC_ACCESSORY_APPLICATION,
+        )
+    except (OSError, AttributeError, TypeError) as error:
+        print(f"The icon stays in the Dock: {error}", file=sys.stderr)
+
+
+def vnc_connected(port):
+    """
+    Returns:
+        bool: True when a TCP connection is established on the local port.
+    """
+    if sys.platform == "darwin":
+        return str(port) in mac_connected_ports()
+    import psutil
+
+    return any(
+        connection.laddr
+        and connection.laddr.port == port
+        and connection.status == psutil.CONN_ESTABLISHED
+        for connection in psutil.net_connections(kind="tcp")
+    )
+
+
+def read_vnc_connected(port):
+    """
+    Same answer as vnc_connected. A frame is never left on screen when the
+    connection cannot be checked: the script leaves instead.
+    """
+    try:
+        return vnc_connected(port)
+    except Exception as error:
+        return fail(
+            EXIT_CONNECTIONS_UNREADABLE,
+            f"The connections to port {port} cannot be read: {error}",
+        )
+
+
+def frame_sides(screen):
+    """
+    The four sides of the border of a screen. One window as large as the
+    screen is taken by Windows for an application in full screen, and the
+    notifications are then silenced.
+    """
+    area = screen.geometry()
+    height = area.height() - 2 * FRAME_WIDTH
+    return [
+        QRect(area.left(), area.top(), area.width(), FRAME_WIDTH),
+        QRect(area.left(), area.bottom() - FRAME_WIDTH + 1, area.width(), FRAME_WIDTH),
+        QRect(area.left(), area.top() + FRAME_WIDTH, FRAME_WIDTH, height),
+        QRect(area.right() - FRAME_WIDTH + 1, area.top() + FRAME_WIDTH, FRAME_WIDTH, height),
+    ]
+
+
+class RemoteFrame(QWidget):
+    """
+    One side of the border of a screen, above the other windows.
+    """
+
+    def __init__(self, screen, side):
+        super().__init__()
+        self.setWindowFlags(
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowTransparentForInput
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+            | Qt.WindowType.X11BypassWindowManagerHint
+            | Qt.WindowType.NoDropShadowWindowHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
+        self.setScreen(screen)
+        self.side = side
+        self.setGeometry(side)
+
+    def paintEvent(self, _event):
+        QPainter(self).fillRect(self.rect(), QColor(GREEN))
+
+    def join_every_desktop(self):
+        """
+        On macOS, show the frame on every desktop, with the applications in
+        full screen, above the menu bar and the Dock. Qt has no setting for
+        it: the window is told through the Objective-C runtime, without pyobjc.
+        """
+        if sys.platform != "darwin":
+            return
+        try:
+            objc = ctypes.CDLL(ctypes.util.find_library("objc"))
+            objc.sel_registerName.restype = ctypes.c_void_p
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+            window_of = ctypes.CFUNCTYPE(
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+            )(("objc_msgSend", objc))
+            set_behavior = ctypes.CFUNCTYPE(
+                None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong
+            )(("objc_msgSend", objc))
+            window = window_of(int(self.winId()), objc.sel_registerName(b"window"))
+            if window:
+                set_behavior(
+                    window,
+                    objc.sel_registerName(b"setCollectionBehavior:"),
+                    MAC_EVERY_DESKTOP,
+                )
+                set_behavior(
+                    window, objc.sel_registerName(b"setLevel:"), MAC_ABOVE_EVERYTHING
+                )
+                # macOS has pushed the window under the menu bar when it was shown.
+                self.setGeometry(self.side)
+        except (OSError, AttributeError, TypeError) as error:
+            print(
+                f"The frame cannot be shown on every desktop: {error}",
+                file=sys.stderr,
+            )
+
+
+class RemoteFrames:
+    """
+    The frames of all the screens, drawn again when the screens change, as
+    long as something is connected to the VNC port.
+    """
+
+    def __init__(self, application, port):
+        self.application = application
+        self.port = port
+        self.frames = []
+        self.started = time.monotonic()
+        self.clock = QTimer()
+        self.clock.timeout.connect(self.check_connection)
+        application.screenAdded.connect(self.on_screen_added)
+        application.screenRemoved.connect(self.on_screens_changed)
+        for screen in application.screens():
+            self.watch(screen)
+
+    def watch(self, screen):
+        screen.geometryChanged.connect(self.on_screens_changed)
+
+    def on_screen_added(self, screen):
+        self.watch(screen)
+        self.on_screens_changed()
+
+    def on_screens_changed(self, *_change):
+        # Drawn once Qt has finished updating its list of screens.
+        QTimer.singleShot(0, self.draw)
+
+    def draw(self):
+        for frame in self.frames:
+            frame.close()
+            frame.deleteLater()
+        self.frames = [
+            RemoteFrame(screen, side)
+            for screen in self.application.screens()
+            for side in frame_sides(screen)
+        ]
+        for frame in self.frames:
+            frame.show()
+            frame.join_every_desktop()
+
+    def check_connection(self):
+        # The task bar of Windows comes back above the frame when it is used.
+        # Elsewhere the frame stays on top, and raising it closes an open menu.
+        if sys.platform == "win32":
+            for frame in self.frames:
+                frame.raise_()
+        if time.monotonic() - self.started < FRAME_GRACE_DELAY:
+            return
+        if not read_vnc_connected(self.port):
+            self.application.exit()
+
+    def run(self):
+        self.draw()
+        self.clock.start(FRAME_CHECK_INTERVAL * 1000)
+        self.application.exec()
+
+
+def show_remote_frame(port):
+    """
+    Frame the screens until the remote control connection is over.
+    """
+    if not 0 < port < 65536:
+        fail(EXIT_BAD_COMMAND_LINE, f"Invalid command line: no VNC port {port}.")
+    if sys.platform.startswith("linux") and (
+        os.environ.get("XDG_SESSION_TYPE") == "wayland"
+        or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        fail(
+            EXIT_WAYLAND,
+            "No frame in a Wayland session: a window can be neither placed nor kept on top.",
+        )
+    read_vnc_connected(port)
+    # Without it, Qt gives this process an icon in the Dock of macOS.
+    os.environ.setdefault("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", "1")
+    application = QApplication(sys.argv[:1])
+    application.setQuitOnLastWindowClosed(False)
+    leave_mac_dock()
+    RemoteFrames(application, port).run()
+    sys.exit(EXIT_CONNECTION_OVER)
+
+
+# System notification of a remote control event, on Windows: the message of
+# an icon of the notification area, which Windows shows as a toast. It leaves
+# the notification center with the icon.
+
+TOAST_DURATION = 5
+TOAST_LIFETIME = 8
+
+
+def register_toast_application(logo_file):
+    """
+    Name and icon shown by Windows in the header of the notification, written
+    in the registry of the user. Without them the notification is still shown,
+    under the name of Python.
+    """
+    import winreg
+
+    try:
+        with winreg.CreateKey(
+            winreg.HKEY_CURRENT_USER,
+            f"{WINDOWS_APPLICATIONS_KEY}\\{WINDOWS_TOAST_APPLICATION_ID}",
+        ) as key:
+            winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, BRAND)
+            if logo_file is not None:
+                winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, logo_file)
+    except OSError as error:
+        print(
+            f"The notification application cannot be registered: {error}",
+            file=sys.stderr,
+        )
+
+
+def square_logo_file(logo_file):
+    """
+    Windows crops a picture that is not square: copy of the logo centred in a
+    square of its background colour, kept in the profile of the user.
+
+    Returns:
+        str: The square copy, the logo itself when it cannot be written.
+    """
+    logo = QPixmap(logo_file)
+    if logo.width() > 2 * logo.height():
+        logo = brain_only(logo)
+    logo = logo.toImage()
+    side = max(logo.width(), logo.height())
+    square = QImage(side, side, QImage.Format.Format_ARGB32)
+    square.fill(logo.pixelColor(0, 0))
+    painter = QPainter(square)
+    painter.drawImage((side - logo.width()) // 2, (side - logo.height()) // 2, logo)
+    painter.end()
+    folder = os.path.join(os.environ.get("LOCALAPPDATA", ""), BRAND)
+    path = os.path.join(folder, "notification_logo.png")
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        return logo_file
+    return path if square.save(path) else logo_file
+
+
+def show_remote_toast(title, message):
+    """
+    Show the notification, then leave once Windows has taken it away.
+    """
+    if sys.platform != "win32":
+        fail(EXIT_NOT_WINDOWS, "The --remote-toast notification is for Windows only.")
+    if message == "":
+        fail(EXIT_BAD_COMMAND_LINE, "No message to display (option -M).")
+    declare_windows_application(WINDOWS_TOAST_APPLICATION_ID)
+    application = QApplication(sys.argv[:1])
+    application.setQuitOnLastWindowClosed(False)
+    logo_file = find_logo_file()
+    if logo_file is not None:
+        logo_file = square_logo_file(logo_file)
+    register_toast_application(logo_file)
+    if (
+        not QSystemTrayIcon.isSystemTrayAvailable()
+        or not QSystemTrayIcon.supportsMessages()
+    ):
+        fail(
+            EXIT_NO_NOTIFICATION_AREA,
+            "No notification area able to show a message.",
+        )
+    if logo_file is not None:
+        icon = QIcon(logo_file)
+    else:
+        # An icon of the notification area is not shown without a picture.
+        icon = application.style().standardIcon(
+            QStyle.StandardPixmap.SP_MessageBoxInformation
+        )
+    tray = QSystemTrayIcon(icon)
+    tray.show()
+    # Windows always shows a picture beside the text.
+    tray.showMessage(
+        title or DEFAULT_TITLE,
+        message,
+        icon,
+        TOAST_DURATION * 1000,
+    )
+    QTimer.singleShot(TOAST_LIFETIME * 1000, application.quit)
+    application.exec()
+    tray.hide()
+    sys.exit(EXIT_TOAST_SHOWN)
+
+
 def on_python_error(error_type, error, error_traceback):
     fail(
         EXIT_ERROR,
@@ -704,6 +1139,13 @@ def main():
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
     opts = parse_options()
+    if opts.remoteframe is not None:
+        show_remote_frame(opts.remoteframe)
+    if opts.remotetoast:
+        show_remote_toast(
+            decode_text(opts.Sumittext).strip(),
+            decode_text(opts.textnotification).strip(),
+        )
     if opts.textnotification == "":
         fail(EXIT_BAD_COMMAND_LINE, "No message to display (option -M).")
 

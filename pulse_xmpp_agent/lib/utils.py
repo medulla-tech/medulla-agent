@@ -2569,11 +2569,11 @@ def vnc_set_permission(askpermission=1):
         return
     if sys.platform.startswith("win"):
         if askpermission == 0:
-            cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryAcceptOnTimeout /t REG_DWORD /d 1 && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryTimeout /t REG_DWORD /d 1 && net stop tvnserver && net start tvnserver'
+            cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v IpAccessControl /t REG_SZ /d "0.0.0.0-255.255.255.255:0" && (sc query tvnserver | find "RUNNING" >nul & if errorlevel 1 (net start tvnserver) else ("%ProgramFiles%\\TightVNC\\tvnserver.exe" -controlservice -reload & "%ProgramFiles%\\TightVNC\\tvnserver.exe" -controlservice -sharefull))'
         else:
-            cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryAcceptOnTimeout /t REG_DWORD /d 0 && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryTimeout /t REG_DWORD /d 20 && net stop tvnserver && net start tvnserver'
+            cmd = 'reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v IpAccessControl /t REG_SZ /d "0.0.0.0-255.255.255.255:2" && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryAcceptOnTimeout /t REG_DWORD /d 0 && reg add "HKLM\\SOFTWARE\\TightVNC\\Server" /f /v QueryTimeout /t REG_DWORD /d 20 && (sc query tvnserver | find "RUNNING" >nul & if errorlevel 1 (net start tvnserver) else ("%ProgramFiles%\\TightVNC\\tvnserver.exe" -controlservice -reload & "%ProgramFiles%\\TightVNC\\tvnserver.exe" -controlservice -sharefull))'
         logging.debug(
-            "Setting the TightVNC connection prompt to %s and restarting tvnserver",
+            "Setting the TightVNC connection prompt to %s and reloading the tvnserver settings",
             askpermission,
         )
         os.system(cmd)
@@ -6740,3 +6740,54 @@ def eject_cdrom_drives():
             )
     except Exception as e:
         logger.error("Failed to eject the CD-ROM drives: %s", e)
+
+
+def agent_script(name):
+    """
+    Path of a script delivered with the agent, in its script directory.
+    """
+    return os.path.join(
+        os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+        "script",
+        name,
+    )
+
+
+def user_graphical_session():
+    """
+    User of the active graphical session, on Linux and macOS.
+
+    Returns:
+        dict: user, uid, type of session and env (variables of the session,
+        Linux only), None when nobody is connected to a graphical session.
+    """
+    kiosk = __import__("scheduling_launch_kiosk")
+    if sys.platform.startswith("linux"):
+        session = kiosk.get_linux_graphical_session()
+        if session:
+            return {
+                "user": session["user"],
+                "uid": session["uid"],
+                "type": session["type"],
+                "env": kiosk.get_user_graphical_env(session["uid"]),
+            }
+    elif sys.platform.startswith("darwin"):
+        user = kiosk.get_macos_console_user()
+        uid = kiosk._uid_of(user) if user else None
+        if uid:
+            return {"user": user, "uid": uid, "type": "aqua", "env": {}}
+    return None
+
+
+def user_session_launcher(user, uid, env):
+    """
+    Start of the command running a program in the graphical session of a
+    user, one form per system. env is only passed on Linux.
+    """
+    if sys.platform.startswith("linux"):
+        return ["runuser", "-u", user, "--", "env"] + [
+            "%s=%s" % (k, v) for k, v in env.items()
+        ]
+    if sys.platform.startswith("darwin"):
+        return ["launchctl", "asuser", str(uid), "sudo", "-u", user]
+    raise NotImplementedError("user session launcher on %s" % sys.platform)

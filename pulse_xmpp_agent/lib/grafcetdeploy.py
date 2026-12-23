@@ -24,6 +24,9 @@ from lib.utils import (
     simplecommand,
     send_data_tcp,
     call_plugin_sequentially,
+    agent_script,
+    user_graphical_session,
+    user_session_launcher,
 )
 from lib.configuration import setconfigfile
 import traceback
@@ -272,23 +275,18 @@ class grafcet:
                 for stepseq in self.sequence
             ):
                 return
-            kiosk = __import__("scheduling_launch_kiosk")
+            session = user_graphical_session()
             session_type = None
-            if sys.platform.startswith("linux"):
-                session = kiosk.get_linux_graphical_session()
-                env = kiosk.get_user_graphical_env(session["uid"]) if session else {}
-                if session and "DISPLAY" in env:
-                    self.userconecter = session["user"]
-                    self.userid = session["uid"]
-                    self.usersessionenv = env
-                    session_type = session["type"]
-            elif sys.platform.startswith("darwin"):
-                user = kiosk.get_macos_console_user()
-                uid = kiosk._uid_of(user) if user else None
-                if uid:
-                    self.userconecter = user
-                    self.userid = uid
-                    session_type = "aqua"
+            # The notification window needs a display on Linux
+            if session and sys.platform.startswith("linux"):
+                if "DISPLAY" in session["env"]:
+                    self.usersessionenv = session["env"]
+                else:
+                    session = None
+            if session:
+                self.userconecter = session["user"]
+                self.userid = session["uid"]
+                session_type = session["type"]
             if self.userconecter is not None:
                 msg_user = f'[{self.data["name"]}]-[{self.data["stepcurrent"]}]: Currently connected user {self.userconecter} graphical session [{session_type}]'
             else:
@@ -307,25 +305,15 @@ class grafcet:
         """
         Notification window delivered with the agent, on every system.
         """
-        return os.path.join(
-            os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
-            "script",
-            "medulla_notification.py",
-        )
+        return agent_script("medulla_notification.py")
 
     def __user_session_launcher__(self):
         """
         Start of the command running a program in the graphical session of
         the connected user, one form per system.
         """
-        if sys.platform.startswith("linux"):
-            env = dict(self.usersessionenv, QT_QPA_PLATFORM="xcb")
-            return ["runuser", "-u", self.userconecter, "--", "env"] + [
-                "%s=%s" % (k, v) for k, v in env.items()
-            ]
-        if sys.platform.startswith("darwin"):
-            return ["launchctl", "asuser", str(self.userid), "sudo", "-u", self.userconecter]
-        raise NotImplementedError("user session launcher on %s" % sys.platform)
+        env = dict(self.usersessionenv or {}, QT_QPA_PLATFORM="xcb")
+        return user_session_launcher(self.userconecter, self.userid, env)
 
     def __log_user_notification__(self):
         """Says whether the step notification is shown: without a user session nobody sees it."""

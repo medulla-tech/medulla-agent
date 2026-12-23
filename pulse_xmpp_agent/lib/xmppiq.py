@@ -25,11 +25,19 @@ from .utils import (
     powerschellscriptps1,
     getHomedrive,
     openssh_tool,
+    agent_script,
+    user_graphical_session,
+    user_session_launcher,
 )
 import socket
+import shutil
+import ctypes
+import locale
+from . import winsession
 from .agentconffile import (
     conffilename,
     medullaPath,
+    kiosk_icon,
     directoryconffile,
     pulseTempDir,
     conffilenametmp,
@@ -40,6 +48,7 @@ import re
 import base64
 import traceback
 import subprocess
+import psutil
 from lib.managepackage import managepackage
 from lib.update_remote_agent import Update_Remote_Agent
 from .utils_psutil import (
@@ -57,7 +66,6 @@ from lib.update_remote_agent import agentinfoversion
 
 if sys.platform.startswith("win"):
     import win32net
-    import win32security
     import win32serviceutil
 
 logger = logging.getLogger()
@@ -86,6 +94,8 @@ def dispach_iq_command(xmppobject, jsonin):
         "packageslist",
         "reversesshqa",
         "get_id_rsa",
+        "screenlayout",
+        "remotecontrolnotify",
     ]
     if data["action"] in listactioncommand:
         logger.debug("Calling IQ function %s", data["action"])
@@ -111,6 +121,424 @@ def logdeploymsg(xmppobject, msg, sessionid):
         module="Deployment | Cluster | Notify",
         date=None,
     )
+
+
+def normalize_screen_layout(rawscreens):
+    """
+    Screens as (x, y, width, height), positions being unsigned 32-bit registry values.
+    Returns them in the virtual desktop frame (origin top-left), deduplicated, sorted by x then y.
+    """
+    screens = set()
+    for x, y, width, height in rawscreens:
+        if width <= 0 or height <= 0:
+            continue
+        x = x - 0x100000000 if x >= 0x80000000 else x
+        y = y - 0x100000000 if y >= 0x80000000 else y
+        screens.add((x, y, width, height))
+    if not screens:
+        return []
+    minx = min(screen[0] for screen in screens)
+    miny = min(screen[1] for screen in screens)
+    return [
+        {"x": x - minx, "y": y - miny, "width": width, "height": height}
+        for x, y, width, height in sorted(screens)
+    ]
+
+
+def read_windows_screen_layout():
+    """
+    Raw screens of the active display configuration, read in the Windows registry.
+    The active configuration is the stored one with the highest Timestamp.
+    """
+    import winreg
+
+    configurations = "SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\Configuration"
+    latest = -1
+    rawscreens = []
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, configurations) as root:
+        for index in range(winreg.QueryInfoKey(root)[0]):
+            try:
+                with winreg.OpenKey(root, winreg.EnumKey(root, index)) as configuration:
+                    timestamp = winreg.QueryValueEx(configuration, "Timestamp")[0]
+                    if isinstance(timestamp, bytes):
+                        timestamp = int.from_bytes(timestamp, "little")
+                    if timestamp <= latest:
+                        continue
+                    found = []
+                    for position in range(winreg.QueryInfoKey(configuration)[0]):
+                        with winreg.OpenKey(
+                            configuration, winreg.EnumKey(configuration, position)
+                        ) as screen:
+                            found.append(
+                                tuple(
+                                    int(winreg.QueryValueEx(screen, name)[0])
+                                    for name in (
+                                        "Position.cx",
+                                        "Position.cy",
+                                        "PrimSurfSize.cx",
+                                        "PrimSurfSize.cy",
+                                    )
+                                )
+                            )
+                    if found:
+                        latest = timestamp
+                        rawscreens = found
+            except (OSError, TypeError, ValueError):
+                continue
+    return rawscreens
+
+
+def remote_control_texts():
+    """
+    Texts of the remote control notification: per language, the title then
+    the sentence of each event.
+    """
+    return {
+        "fr": (
+            "Prise en main à distance",
+            {
+                "observe": "Un technicien regarde votre écran.",
+                "control": "Un technicien prend le contrôle de votre poste.",
+                "end": "La prise en main est terminée.",
+            },
+        ),
+        "en": (
+            "Remote control",
+            {
+                "observe": "A technician is viewing your screen.",
+                "control": "A technician is taking control of your computer.",
+                "end": "The remote control session has ended.",
+            },
+        ),
+        "es": (
+            "Control remoto",
+            {
+                "observe": "Un técnico está viendo su pantalla.",
+                "control": "Un técnico toma el control de su equipo.",
+                "end": "El control remoto ha terminado.",
+            },
+        ),
+    }
+
+
+def windows_user_language(user):
+    """
+    Two-letter display language of a Windows user, read in his registry
+    hive, which is loaded while his session is open. Without it, the
+    language of the system.
+    """
+    import winreg
+    import win32security
+
+    sid = None
+    try:
+        sid = win32security.ConvertSidToStringSid(
+            win32security.LookupAccountName(None, user)[0]
+        )
+    except Exception as e:
+        logger.debug("Language of user %s: no SID for this name: %s", user, e)
+    if sid:
+        for key, name in (
+            ("Control Panel\\Desktop", "PreferredUILanguages"),
+            ("Control Panel\\International\\User Profile", "Languages"),
+        ):
+            try:
+                with winreg.OpenKey(winreg.HKEY_USERS, "%s\\%s" % (sid, key)) as settings:
+                    languages = winreg.QueryValueEx(settings, name)[0]
+            except OSError:
+                continue
+            if isinstance(languages, str):
+                languages = [languages]
+            if languages and languages[0]:
+                return languages[0][:2].lower()
+    # The agent runs as SYSTEM: its own display language is the one of the system
+    language = locale.windows_locale.get(
+        ctypes.windll.kernel32.GetUserDefaultUILanguage(), ""
+    )
+    return language[:2].lower()
+
+
+def user_language(user):
+    """
+    Two-letter language of a user, read on the system: the agent runs under
+    a system account, its own language is not his. Windows: the display
+    language of the user, then the one of the system. Linux: the language
+    chosen in his session, then the one of the system. Empty when none can
+    be read.
+    """
+    if sys.platform.startswith("win"):
+        return windows_user_language(user)
+    language = ""
+    # Language chosen by the user in his session, then the one of the system
+    for path, key in (
+        (os.path.join("/var/lib/AccountsService/users", user), "Language="),
+        ("/etc/default/locale", "LANG="),
+        ("/etc/locale.conf", "LANG="),
+    ):
+        try:
+            with open(path, "r") as settings:
+                values = [
+                    line.strip()[len(key):].strip("\"'")
+                    for line in settings
+                    if line.strip().startswith(key)
+                ]
+        except Exception:
+            continue
+        if values and values[0]:
+            language = values[0]
+            break
+    language = language or os.environ.get("LANG", "")
+    return language[:2].lower()
+
+
+def remote_control_frame_processes(user=None):
+    """
+    Processes of the notification script drawing the frame, found by their
+    command line: on Linux and macOS the pid given back at the start is the
+    one of the session launcher, not the one of the script.
+
+    Args:
+        user: only the frames of this user, so that the process of another
+            account cannot pass for the frame of the connected user.
+    """
+    script = os.path.normcase(agent_script("medulla_notification.py"))
+    found = []
+    for process in psutil.process_iter(["cmdline", "username"]):
+        command = process.info["cmdline"] or []
+        if (
+            len(command) > 2
+            and os.path.normcase(os.path.realpath(command[1])) == script
+            and "--remote-frame" in command[2:]
+        ):
+            owner = (process.info["username"] or "").split("\\")[-1]
+            if user is None or owner.lower() == user.lower():
+                found.append(process)
+    return found
+
+
+def update_remote_control_frame(event, vnc_port):
+    """
+    Frame around the screens of the connected user for a remote control event:
+    shown while the session is observed or controlled, removed at its end.
+
+    Returns:
+        bool: True when a frame is running or was started.
+    """
+    if event not in ("observe", "control", "end"):
+        return False
+
+    processes = remote_control_frame_processes()
+    if event == "end":
+        for process in processes:
+            try:
+                process.terminate()
+                logger.debug("Remote control frame stopped, pid %s", process.pid)
+            except psutil.NoSuchProcess:
+                pass
+            except Exception as e:
+                logger.warning(
+                    "Remote control frame of pid %s could not be stopped: %s",
+                    process.pid,
+                    e,
+                )
+        return False
+
+    script = agent_script("medulla_notification.py")
+    if not os.path.isfile(script):
+        logger.warning(
+            "Remote control frame %s not shown, script missing %s", event, script
+        )
+        return False
+    options = [script, "--remote-frame", str(vnc_port)]
+
+    if sys.platform.startswith("win"):
+        session_id, user = winsession.active_session_user()
+        if session_id is None:
+            logger.info(
+                "Remote control frame %s not shown, no user session is open", event
+            )
+            return False
+        if remote_control_frame_processes(user):
+            return True
+        result = winsession.run_in_session(
+            [winsession.gui_python()] + options,
+            session_id=session_id,
+            wait=False,
+            as_user=True,
+        )
+        if result["code"] != 0:
+            logger.warning(
+                "Remote control frame %s not shown, the script could not be started in the session of user %s",
+                event,
+                user,
+            )
+            return False
+        logger.debug(
+            "Remote control frame %s shown in the session of user %s, pid %s",
+            event,
+            user,
+            result["pid"],
+        )
+        return True
+
+    if not sys.platform.startswith(("linux", "darwin")):
+        return False
+    session = user_graphical_session()
+    if session is None:
+        logger.info(
+            "Remote control frame %s not shown, no user session is open", event
+        )
+        return False
+    if remote_control_frame_processes(session["user"]):
+        return True
+    env = {}
+    if sys.platform.startswith("linux"):
+        # A Wayland client can neither place a window nor keep it on top
+        if session["type"] == "wayland" or "DISPLAY" not in session["env"]:
+            logger.info(
+                "Remote control frame %s not shown, the %s session of user %s cannot hold it",
+                event,
+                session["type"],
+                session["user"],
+            )
+            return False
+        env = dict(session["env"], QT_QPA_PLATFORM="xcb")
+    subprocess.Popen(
+        user_session_launcher(session["user"], session["uid"], env)
+        + [sys.executable]
+        + options,
+        close_fds=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    logger.debug(
+        "Remote control frame %s shown in the session of user %s",
+        event,
+        session["user"],
+    )
+    return True
+
+
+def show_remote_control_notification(event):
+    """
+    System notification of a remote control event, started in the session
+    of the connected user without waiting for it.
+
+    Returns:
+        bool: True when the notification was started.
+    """
+    texts = remote_control_texts()
+    if event not in texts["en"][1]:
+        logger.warning("Remote control notification not shown, unknown event %s", event)
+        return False
+
+    if sys.platform.startswith("win"):
+        session_id, user = winsession.active_session_user()
+        if session_id is None:
+            logger.info(
+                "Remote control notification %s not shown, no user session is open",
+                event,
+            )
+            return False
+        script = agent_script("medulla_notification.py")
+        if not os.path.isfile(script):
+            logger.warning(
+                "Remote control notification %s not shown, script missing %s",
+                event,
+                script,
+            )
+            return False
+        title, sentences = texts.get(user_language(user), texts["en"])
+        # The script reads its texts in base64
+        result = winsession.run_in_session(
+            [
+                winsession.gui_python(),
+                script,
+                "--remote-toast",
+                "-B",
+                base64.b64encode(title.encode("utf-8")).decode("ascii"),
+                "-M",
+                base64.b64encode(sentences[event].encode("utf-8")).decode("ascii"),
+            ],
+            session_id=session_id,
+            wait=False,
+            as_user=True,
+        )
+        if result["code"] != 0:
+            logger.warning(
+                "Remote control notification %s not shown, the script could not be started in the session of user %s",
+                event,
+                user,
+            )
+            return False
+        logger.debug(
+            "Remote control notification %s shown in the session of user %s",
+            event,
+            user,
+        )
+        return True
+
+    if not sys.platform.startswith("linux"):
+        # macOS warns the user itself as soon as its screen is shared
+        return False
+
+    session = user_graphical_session()
+    if session is None:
+        logger.info(
+            "Remote control notification %s not shown, no user session is open", event
+        )
+        return False
+    if shutil.which("notify-send") is None:
+        logger.warning(
+            "Remote control notification %s not shown, notify-send is not installed",
+            event,
+        )
+        return False
+    title, sentences = texts.get(user_language(session["user"]), texts["en"])
+    runtime_dir = "/run/user/%s" % session["uid"]
+    command = user_session_launcher(
+        session["user"],
+        session["uid"],
+        {
+            "XDG_RUNTIME_DIR": runtime_dir,
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=%s/bus" % runtime_dir,
+        },
+    )
+    if shutil.which("gdbus") is None:
+        command += ["notify-send"]
+    else:
+        # GNOME keeps a notification on screen as long as the user is idle:
+        # it is closed after a few seconds, as Windows does by itself.
+        command += [
+            "sh",
+            "-c",
+            'id=$(notify-send -p "$@") && sleep 6 && gdbus call --session'
+            " --dest org.freedesktop.Notifications"
+            " --object-path /org/freedesktop/Notifications"
+            ' --method org.freedesktop.Notifications.CloseNotification "$id"',
+            "sh",
+        ]
+    command += ["-a", "Medulla"]
+    icon = kiosk_icon()
+    if icon and os.path.isfile(icon):
+        command += ["-h", "string:image-path:%s" % icon]
+    command += [title, sentences[event]]
+    subprocess.Popen(
+        command,
+        close_fds=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    logger.debug(
+        "Remote control notification %s shown in the session of user %s",
+        event,
+        session["user"],
+    )
+    return True
 
 
 class functionsynchroxmpp:
@@ -429,6 +857,34 @@ class functionsynchroxmpp:
             x for x in os.listdir(directoryconffile()) if x.endswith(".ini")
         ]
         data["data"] = {"result": listfileedit}
+        return json.dumps(data)
+
+    @staticmethod
+    def screenlayout(xmppobject, data):
+        screens = []
+        if sys.platform.startswith("win"):
+            try:
+                screens = normalize_screen_layout(read_windows_screen_layout())
+            except Exception as e:
+                logger.warning("Screen layout could not be read: %s", e)
+        data["data"] = {"screens": screens}
+        return json.dumps(data)
+
+    @staticmethod
+    def remotecontrolnotify(xmppobject, data):
+        shown = False
+        try:
+            shown = show_remote_control_notification(data["data"]["event"])
+        except Exception as e:
+            logger.warning("Remote control notification could not be shown: %s", e)
+        try:
+            update_remote_control_frame(
+                data["data"]["event"],
+                int(getattr(xmppobject.config, "rfbport", 5900)),
+            )
+        except Exception as e:
+            logger.warning("Remote control frame could not be updated: %s", e)
+        data["data"] = {"shown": shown}
         return json.dumps(data)
 
     @staticmethod

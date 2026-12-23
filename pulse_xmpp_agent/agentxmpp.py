@@ -2823,7 +2823,7 @@ class MUCBot(ClientXMPP):
             os.remove(namefilebool)
 
         # The "py" launcher only exists on Windows.
-        python_cmd = sys.executable if sys.platform == "darwin" else "py"
+        python_cmd = "py" if sys.platform.startswith("win") else sys.executable
         connectionagentArgs = [python_cmd, nameprogconnection, "-t", "machine"]
         subprocess.call(connectionagentArgs)
 

@@ -17,7 +17,7 @@ TIGHTVNC = "2.8.91"
 COMPLETETIGHTVNC = "2.8.91.0"
 logger = logging.getLogger()
 
-plugin = {"VERSION": "2.17", "NAME": "updatetightvnc", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
+plugin = {"VERSION": "2.18", "NAME": "updatetightvnc", "TYPE": "machine", "OS": ["win"]}  # fmt: skip
 
 
 def get_tightvnc_version():
