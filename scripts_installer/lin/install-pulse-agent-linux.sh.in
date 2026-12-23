@@ -251,6 +251,9 @@ install_rdp_server() {
     # Setup RDP server
     echo "Setting up RDP server ..."
     crudini --set /etc/xrdp/xrdp.ini Globals security_layer negotiate
+    # A session left disconnected would otherwise stay open and lock the local login
+    crudini --set /etc/xrdp/sesman.ini Sessions KillDisconnected true
+    crudini --set /etc/xrdp/sesman.ini Sessions DisconnectedTimeLimit 300
     # TLS needs xrdp to read its key, owned by the ssl-cert group on Debian
     if getent group ssl-cert >/dev/null; then
         usermod -a -G ssl-cert xrdp
@@ -267,6 +270,7 @@ EOF
     chmod +x /etc/xrdp/startwm.sh
 
     systemctl enable xrdp
+    systemctl restart xrdp-sesman
     systemctl restart xrdp
 
     case "$DISTRO" in

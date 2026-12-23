@@ -13,7 +13,7 @@ class GuacamoleError(Exception):
     pass
 
 
-plugin = {"VERSION": "2.25", "NAME": "guacamoleconf", "TYPE": "relayserver"}  # fmt: skip
+plugin = {"VERSION": "2.26", "NAME": "guacamoleconf", "TYPE": "relayserver"}  # fmt: skip
 logger = logging.getLogger()
 
 
@@ -279,6 +279,16 @@ def action(objectxmpp, action, sessionid, data, message, dataerreur):
                         )
                         logger.error(traceback.format_exc())
                     sock.close()
+
+                # xrdp serves a self-signed certificate: accepted unless the relay configuration decides
+                if proto.lower() == "rdp" and not hasattr(objectxmpp.config, "rdp_ignore-cert"):
+                    cursor.execute(
+                        insertparameter(
+                            result["data"]["connection"][proto.upper()],
+                            "ignore-cert",
+                            "true",
+                        )
+                    )
 
                 # Options specific to a protocol
                 for option in objectxmpp.config.__dict__.keys():
