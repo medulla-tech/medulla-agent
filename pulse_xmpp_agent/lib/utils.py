@@ -4564,16 +4564,71 @@ def sha256_of_file(path):
     return digest.hexdigest()
 
 
+# Several update plugins may start their download at the same time: the
+# reversessh key is checked and fetched by one of them only.
+_SSH_DOWNLOAD_KEY_LOCK = threading.Lock()
+# Transient tunnel failures are retried after these delays (seconds).
+_SSH_DOWNLOAD_RETRY_DELAYS = (2, 5)
+
+
+def _ssh_download_user():
+    return "medullauser" if sys.platform.startswith("darwin") else "pulseuser"
+
+
 def _ssh_download_key():
+    """Private key of the reversessh account, where create_idrsa_on_client writes it."""
     if sys.platform.startswith("win"):
         try:
             win32net.NetUserGetInfo("", "pulseuser", 0)
             return os.path.join(getHomedrive(), ".ssh", "id_rsa")
         except Exception:
             return os.path.join(medullaPath(), ".ssh", "id_rsa")
-    if sys.platform.startswith("darwin"):
-        return os.path.join("/", "var", "root", ".ssh", "id_rsa")
-    return os.path.join(os.path.expanduser("~pulseuser"), ".ssh", "id_rsa")
+    return os.path.join(
+        os.path.expanduser("~%s" % _ssh_download_user()), ".ssh", "id_rsa"
+    )
+
+
+def _ensure_ssh_download_key(agent):
+    """Make sure the reversessh private key is on the endpoint.
+
+    The relay only pushes this key with a deployment or a remote control
+    session, so a freshly installed endpoint does not have it yet: ask the
+    relay for it over XMPP (get_id_rsa) and install it like a deployment does.
+    Returns (True, path) or (False, error message).
+    """
+    with _SSH_DOWNLOAD_KEY_LOCK:
+        key = _ssh_download_key()
+        if os.path.isfile(key) and os.path.getsize(key) > 0:
+            return True, key
+        username = _ssh_download_user()
+        try:
+            if sys.platform.startswith("win"):
+                pulseuser_useraccount_mustexist(username)
+                pulseuser_profile_mustexist(username)
+            answer = agent.iqsendpulse(
+                str(agent.agentcommand),
+                {"action": "get_id_rsa", "data": {}},
+                agent.config.downloadsshtimeout,
+            )
+            if not isinstance(answer, dict):
+                answer = json.loads(answer)
+            private_key = str(answer.get("private_key_ars", ""))
+        except Exception as e:
+            return False, f"No reversessh key from relay: {e}"
+        if "PRIVATE KEY" not in private_key:
+            return False, "No reversessh key from relay"
+        result, msg = create_idrsa_on_client(username, private_key)
+        if not result:
+            return False, f"reversessh key not installed: {msg}"
+        key = _ssh_download_key()
+        logging.getLogger().info("reversessh key installed in %s for SSH downloads", key)
+        return True, key
+
+
+def _open_loopback(url, timeout):
+    """Open an url of the local tunnel entry, never through a proxy."""
+    opener = urllib2.build_opener(urllib2.ProxyHandler({}))
+    return opener.open(url, None, timeout)
 
 
 class downloadfile:
@@ -4676,36 +4731,8 @@ class downloadfile:
             return None
         return agent, self.url[len(base):]
 
-    def downloadssh(self, agent, relpath):
-        """Fetch a file of the relay downloads directory through an SSH -L tunnel.
-
-        The endpoint opens, as the reversessh account, a local port-forward to the
-        relay's own downloads HTTP service on loopback, then fetches the file over
-        that tunnel. No shell, no scp: this works with a reversessh account kept on
-        nologin, and the relay side only needs sshd to allow this single -L target
-        (PermitOpen), which blocks any other pivot.
-
-        The relay host key is not verified, so the expected SHA-256 is asked over
-        the trusted XMPP channel first; the file is kept only if it matches.
-        """
-        config = agent.config
-        localfile = self.urllocalfile or os.path.basename(relpath)
-        if not _SSH_DOWNLOAD_NAME.match(relpath) or ".." in relpath.split("/"):
-            return False, f"Invalid file name for SSH download: {relpath}"
-        try:
-            answer = agent.iqsendpulse(
-                str(agent.agentcommand),
-                {"action": "sha256file", "data": {"path": relpath}},
-                config.downloadsshtimeout,
-            )
-            if not isinstance(answer, dict):
-                answer = json.loads(answer)
-            expected = str(answer.get("sha256", "")).lower()
-        except Exception as e:
-            return False, f"No SHA-256 from relay for {relpath}: {e}"
-        if not re.match(r"^[0-9a-f]{64}$", expected):
-            return False, f"No SHA-256 from relay for {relpath}: {answer}"
-
+    def _ssh_fetch(self, config, relpath, localfile, key):
+        """One tunnel + HTTP fetch attempt. Returns (ok, message)."""
         if sys.platform.startswith("win"):
             windir = os.environ.get("SystemRoot", "C:\\Windows")
             candidates = [
@@ -4736,10 +4763,11 @@ class downloadfile:
         cmd = [
             ssh, "-N", "-T", "-L", forward,
             "-p", str(config.downloadsshport),
-            "-o", "IdentityFile=%s" % _ssh_download_key(),
+            "-o", "IdentityFile=%s" % key,
             "-o", "IdentitiesOnly=yes",
             "-o", "UserKnownHostsFile=%s" % nullfile,
             "-o", "StrictHostKeyChecking=no",
+            "-o", "LogLevel=ERROR",
             "-o", "BatchMode=yes",
             "-o", "ExitOnForwardFailure=yes",
             "-o", "ConnectTimeout=20",
@@ -4759,6 +4787,7 @@ class downloadfile:
             while time.time() < deadline:
                 if tunnel.poll() is not None:
                     err = tunnel.stderr.read().decode("utf-8", "replace").strip()
+                    err = " | ".join(line for line in err.splitlines() if line.strip())
                     return False, "SSH tunnel for %s failed: %s" % (relpath, err)
                 c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 c.settimeout(1)
@@ -4776,7 +4805,7 @@ class downloadfile:
             # HTTP fetch through the tunnel (the relay's own downloads service).
             url = "http://127.0.0.1:%d/downloads/%s" % (localport, relpath)
             try:
-                resp = urllib2.urlopen(url, None, config.downloadsshtimeout)
+                resp = _open_loopback(url, config.downloadsshtimeout)
                 with open(localfile, "wb") as out:
                     while True:
                         chunk = resp.read(1024 * 1024)
@@ -4799,6 +4828,54 @@ class downloadfile:
                         tunnel.kill()
                 except Exception:
                     pass
+        return True, "fetched"
+
+    def downloadssh(self, agent, relpath):
+        """Fetch a file of the relay downloads directory through an SSH -L tunnel.
+
+        The endpoint opens, as the reversessh account, a local port-forward to the
+        relay's own downloads HTTP service on loopback, then fetches the file over
+        that tunnel. No shell, no scp: this works with a reversessh account kept on
+        nologin, and the relay side only needs sshd to allow this single -L target
+        (PermitOpen), which blocks any other pivot.
+
+        The relay host key is not verified, so the expected SHA-256 is asked over
+        the trusted XMPP channel first; the file is kept only if it matches.
+        """
+        config = agent.config
+        localfile = self.urllocalfile or os.path.basename(relpath)
+        if not _SSH_DOWNLOAD_NAME.match(relpath) or ".." in relpath.split("/"):
+            return False, f"Invalid file name for SSH download: {relpath}"
+        try:
+            answer = agent.iqsendpulse(
+                str(agent.agentcommand),
+                {"action": "sha256file", "data": {"path": relpath}},
+                config.downloadsshtimeout,
+            )
+            if not isinstance(answer, dict):
+                answer = json.loads(answer)
+            expected = str(answer.get("sha256", "")).lower()
+        except Exception as e:
+            return False, f"No SHA-256 from relay for {relpath}: {e}"
+        if not re.match(r"^[0-9a-f]{64}$", expected):
+            return False, f"No SHA-256 from relay for {relpath}: {answer}"
+
+        ok, key = _ensure_ssh_download_key(agent)
+        if not ok:
+            return False, f"SSH download of {relpath} impossible: {key}"
+
+        # Transient failures (sshd busy, network) are retried a few times.
+        for attempt, delay in enumerate((0,) + _SSH_DOWNLOAD_RETRY_DELAYS):
+            if delay:
+                time.sleep(delay)
+            ok, msg = self._ssh_fetch(config, relpath, localfile, key)
+            if ok:
+                break
+            logging.getLogger().warning(
+                "SSH download of %s, attempt %d failed: %s", relpath, attempt + 1, msg
+            )
+        if not ok:
+            return False, msg
         try:
             received = sha256_of_file(localfile)
         except OSError as e:

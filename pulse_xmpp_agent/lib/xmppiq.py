@@ -141,6 +141,13 @@ class functionsynchroxmpp:
         path = os.path.normpath(os.path.join(root, relpath))
         if not path.startswith(root + os.sep) or not os.path.isfile(path):
             return json.dumps({"error": "file not found"})
+        # A symbolic link may only lead to the downloads directory or to the
+        # Medulla data directory, never elsewhere on the relay.
+        real = os.path.realpath(path)
+        allowed = (os.path.realpath(root), os.path.realpath("/var/lib/pulse2"))
+        if not any(real.startswith(a + os.sep) for a in allowed):
+            return json.dumps({"error": "file not found"})
+        path = real
         digest = hashlib.sha256()
         with open(path, "rb") as fileobj:
             for block in iter(lambda: fileobj.read(1024 * 1024), b""):
