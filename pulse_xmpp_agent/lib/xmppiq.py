@@ -35,6 +35,7 @@ from .agentconffile import (
     conffilenametmp,
     rotation_file,
 )
+import hashlib
 import zlib
 import re
 import base64
@@ -86,6 +87,7 @@ def dispach_iq_command(xmppobject, jsonin):
         "packageslist",
         "reversesshqa",
         "get_id_rsa",
+        "sha256file",
     ]
     if data["action"] in listactioncommand:
         logger.debug("Calling IQ function %s", data["action"])
@@ -121,6 +123,38 @@ class functionsynchroxmpp:
     @staticmethod
     def test(xmppobject, data):
         return json.dumps(data)
+
+    @staticmethod
+    def sha256file(xmppobject, data):
+        """SHA-256 of a file of the relay downloads directory.
+
+        Agents in "ssh" download mode check the file they receive by scp
+        against this value.
+        """
+        root = os.path.normpath(
+            getattr(xmppobject.config, "downloadsshroot", "/var/lib/pulse2/clients")
+        )
+        relpath = str(data.get("data", {}).get("path", ""))
+        parts = relpath.split("/")
+        if not relpath or relpath.startswith("/") or ".." in parts or "\\" in relpath:
+            return json.dumps({"error": "invalid path"})
+        path = os.path.normpath(os.path.join(root, relpath))
+        if not path.startswith(root + os.sep) or not os.path.isfile(path):
+            return json.dumps({"error": "file not found"})
+        # A symbolic link may only lead to the downloads directory or to the
+        # Medulla data directory, never elsewhere on the relay.
+        real = os.path.realpath(path)
+        allowed = (os.path.realpath(root), os.path.realpath("/var/lib/pulse2"))
+        if not any(real.startswith(a + os.sep) for a in allowed):
+            return json.dumps({"error": "file not found"})
+        path = real
+        digest = hashlib.sha256()
+        with open(path, "rb") as fileobj:
+            for block in iter(lambda: fileobj.read(1024 * 1024), b""):
+                digest.update(block)
+        return json.dumps(
+            {"sha256": digest.hexdigest(), "size": os.path.getsize(path)}
+        )
 
     @staticmethod
     def get_id_rsa(xmppobject, data):

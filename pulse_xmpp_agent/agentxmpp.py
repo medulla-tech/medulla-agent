@@ -541,6 +541,10 @@ class MUCBot(ClientXMPP):
         self.nicklistchatroomcommand = {}
         self.jidchatroomcommand = jid.JID(self.config.jidchatroomcommand)
         self.agentcommand = jid.JID(self.config.agentcommand)
+        if self.config.agenttype == "machine":
+            from lib.utils import register_download_agent
+
+            register_download_agent(self)
 
         if not testagentconf(self.config.agenttype):
             # We remove the fingerprint file
